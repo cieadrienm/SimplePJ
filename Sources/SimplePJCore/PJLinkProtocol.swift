@@ -95,6 +95,26 @@ public enum PJLinkShutterState: String, Codable, CaseIterable, Sendable {
         case .videoAndAudioMuted: return L("VOLET FERMÉ", "SHUTTER CLOSED")
         }
     }
+
+    /// Computes the resulting shutter state when toggling only video mute (`AVMT 11` / `10`), preserving audio mute.
+    public func applying(videoMute muted: Bool) -> PJLinkShutterState {
+        switch (muted, isAudioMuted) {
+        case (true, true): return .videoAndAudioMuted
+        case (true, false): return .videoMuted
+        case (false, true): return .audioMuted
+        case (false, false): return .open
+        }
+    }
+
+    /// Computes the resulting shutter state when toggling only audio mute (`AVMT 21` / `20`), preserving video mute.
+    public func applying(audioMute muted: Bool) -> PJLinkShutterState {
+        switch (isVideoMuted, muted) {
+        case (true, true): return .videoAndAudioMuted
+        case (true, false): return .videoMuted
+        case (false, true): return .audioMuted
+        case (false, false): return .open
+        }
+    }
 }
 
 /// Input category defined by the first digit of a 2-digit PJLink input code (`11`..`59`).
@@ -171,15 +191,15 @@ public struct PJLinkInput: Identifiable, Hashable, Codable, Sendable {
         case "35": return "DisplayPort"
         case "51": return "LAN / HDBaseT"
         case "52": return "DIGITAL LINK"
-        case "53": return "Art-Net / Réseau"
+        case "53": return L("Art-Net / Réseau", "Art-Net / Network")
         default:
             switch category {
             case .rgb: return "RGB \(channelIndex)"
-            case .video: return "Vidéo \(channelIndex)"
-            case .digital: return "Numérique \(channelIndex)"
+            case .video: return L("Vidéo \(channelIndex)", "Video \(channelIndex)")
+            case .digital: return L("Numérique \(channelIndex)", "Digital \(channelIndex)")
             case .storage: return "USB \(channelIndex)"
-            case .network: return "Réseau \(channelIndex)"
-            case .other: return "Entrée \(code)"
+            case .network: return L("Réseau \(channelIndex)", "Network \(channelIndex)")
+            case .other: return L("Entrée \(code)", "Input \(code)")
             }
         }
     }

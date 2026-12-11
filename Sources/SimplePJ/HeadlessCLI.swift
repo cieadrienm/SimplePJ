@@ -2,6 +2,50 @@ import Foundation
 import SimplePJCore
 
 enum HeadlessCLI {
+    /// Prints bilingual CLI usage (`--help` / `-h`, G90 & G74) and exits cleanly.
+    static func printHelpAndExit() -> Never {
+        let text = L(
+            """
+            SimplePJ — Contrôleur de vidéoprojecteurs PJLink Classe 1 & 2 (cie Adrien M)
+
+            Options communes :
+              --version, -v                 Affiche la version et quitte
+              --help, -h                    Affiche cette aide et quitte
+              --self-test                   Exécute l'auto-test loopback de bout en bout
+              --snapshot <png> [--view <v>] Rend une capture PNG hors écran
+                                            (cards|table|welcome|console|about|help|shortcuts|osc|settings|multiselect)
+              --lang fr|en                  Force la langue pour cette exécution
+
+            Options métier :
+              --discover [cidr] [--format txt|csv|json|ip-port]
+                                            Découvre les vidéoprojecteurs PJLink (:4352)
+              --cmd <ip[:port]> <action> [--password <pwd>]
+                                            Actions : shutter-close, shutter-open, on, off, status,
+                                            freeze-on, freeze-off, input:31, raw:%1POWR ?
+            """,
+            """
+            SimplePJ — Native PJLink Class 1 & 2 Projector Controller (cie Adrien M)
+
+            Common options:
+              --version, -v                 Print version and exit
+              --help, -h                    Print this help and exit
+              --self-test                   Run end-to-end loopback self-test
+              --snapshot <png> [--view <v>] Render an offscreen PNG snapshot
+                                            (cards|table|welcome|console|about|help|shortcuts|osc|settings|multiselect)
+              --lang fr|en                  Force language for this run
+
+            Projector options:
+              --discover [cidr] [--format txt|csv|json|ip-port]
+                                            Discover PJLink projectors (:4352) on the subnet
+              --cmd <ip[:port]> <action> [--password <pwd>]
+                                            Actions: shutter-close, shutter-open, on, off, status,
+                                            freeze-on, freeze-off, input:31, raw:%1POWR ?
+            """
+        )
+        print(text)
+        exit(0)
+    }
+
     /// `SimplePJ --discover [cidr] [--format txt|csv|json|ip-port]`
     static func runDiscoverAndExit(arguments: [String]) -> Never {
         var range = ""

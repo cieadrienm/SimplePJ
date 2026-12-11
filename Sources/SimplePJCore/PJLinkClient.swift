@@ -13,13 +13,13 @@ public enum PJLinkClientError: Error, Equatable, Sendable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .invalidAddress(let ip): return "Adresse IPv4 invalide (\(ip))"
-        case .connectionTimedOut(let ip, let port): return "Délai dépassé vers \(ip):\(port)"
-        case .connectionRefused(let ip, let port): return "Connexion refusée sur \(ip):\(port)"
-        case .invalidGreeting(let line): return "Réponse PJLink inattendue (\(line))"
-        case .authenticationFailed: return "Mot de passe PJLink refusé (ERRA)"
-        case .responseTimedOut(let cmd): return "Pas de réponse à \(cmd)"
-        case .networkFailure(let detail): return "Erreur réseau : \(detail)"
+        case .invalidAddress(let ip): return L("Adresse IPv4 invalide (\(ip))", "Invalid IPv4 address (\(ip))")
+        case .connectionTimedOut(let ip, let port): return L("Délai dépassé vers \(ip):\(port)", "Connection timed out to \(ip):\(port)")
+        case .connectionRefused(let ip, let port): return L("Connexion refusée sur \(ip):\(port)", "Connection refused on \(ip):\(port)")
+        case .invalidGreeting(let line): return L("Réponse PJLink inattendue (\(line))", "Unexpected PJLink greeting (\(line))")
+        case .authenticationFailed: return L("Mot de passe PJLink refusé (ERRA)", "PJLink password rejected (ERRA)")
+        case .responseTimedOut(let cmd): return L("Pas de réponse à \(cmd)", "No response to \(cmd)")
+        case .networkFailure(let detail): return L("Erreur réseau : \(detail)", "Network error: \(detail)")
         }
     }
 }
@@ -64,6 +64,8 @@ public enum PJLinkClient {
         var updated = projector
         var replies: [PJLinkReply] = []
         var exchanges: [PJLinkExchange] = []
+        var succeededCommands: [PJLinkCommand] = []
+        var hadNonBenignError = false
         let sessionStart = DispatchTime.now()
 
         var socketFD: Int32 = -1
@@ -180,6 +182,12 @@ public enum PJLinkClient {
                     updated.lastError = PJLinkResponseError.authenticationFailure.label
                     throw PJLinkClientError.authenticationFailed
                 }
+                if let err = reply.error, err != .undefinedCommand && err != .unavailableTime {
+                    hadNonBenignError = true
+                }
+                if reply.isOK {
+                    succeededCommands.append(command)
+                }
                 if case .inputNameQuery(let inputCode) = command, reply.error == nil {
                     updated.applyInputName(code: inputCode, name: reply.value)
                 } else {
@@ -193,10 +201,12 @@ public enum PJLinkClient {
         updated.connectionState = .online
         updated.latencyMs = firstMs
         updated.lastSeen = Date()
-        updated.lastError = nil
+        if !hadNonBenignError {
+            updated.lastError = nil
+        }
 
-        // Ensure follow-up action commands refresh dynamic state immediately when needed
-        for command in commands {
+        // Apply optimistic state updates only for action commands confirmed with OK
+        for command in succeededCommands {
             switch command {
             case .powerOn:
                 if updated.power == .standby || updated.power == .unknown { updated.power = .warming }
@@ -207,9 +217,9 @@ public enum PJLinkClient {
             case .shutterOpen:
                 updated.shutter = .open
             case .shutterVideoMute(let mute):
-                updated.shutter = mute ? .videoMuted : .open
+                updated.shutter = updated.shutter.applying(videoMute: mute)
             case .shutterAudioMute(let mute):
-                updated.shutter = mute ? .audioMuted : .open
+                updated.shutter = updated.shutter.applying(audioMute: mute)
             case .inputSelect(let code):
                 updated.currentInput = code
             case .freeze(let f):
@@ -356,12 +366,17 @@ public enum PJLinkClient {
                 throw PJLinkClientError.connectionTimedOut(ip, port)
             }
 
-            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let timeoutMs = Int32(max(100, Int(timeout * 1000)))
-            let ready = Darwin.poll(&pfd, 1, timeoutMs)
-            if ready <= 0 {
-                Darwin.close(fd)
-                throw PJLinkClientError.connectionTimedOut(ip, port)
+            let deadline = Date().addingTimeInterval(timeout)
+            while true {
+                let remainingMs = Int32(max(1, Int(deadline.timeIntervalSinceNow * 1000)))
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let ready = Darwin.poll(&pfd, 1, remainingMs)
+                if ready < 0 && errno == EINTR { continue }
+                if ready <= 0 {
+                    Darwin.close(fd)
+                    throw PJLinkClientError.connectionTimedOut(ip, port)
+                }
+                break
             }
 
             var soError: Int32 = 0
@@ -380,11 +395,16 @@ public enum PJLinkClient {
     private static func writeAll(fd: Int32, string: String, timeout: TimeInterval) throws {
         let bytes = Array(string.utf8)
         var sent = 0
-        let timeoutMs = Int32(max(100, Int(timeout * 1000)))
+        let deadline = Date().addingTimeInterval(timeout)
 
         while sent < bytes.count {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 {
+                throw PJLinkClientError.networkFailure("write timeout")
+            }
             var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let ready = Darwin.poll(&pfd, 1, timeoutMs)
+            let ready = Darwin.poll(&pfd, 1, Int32(max(20, Int(remaining * 1000))))
+            if ready < 0 && errno == EINTR { continue }
             if ready <= 0 {
                 throw PJLinkClientError.networkFailure("write timeout")
             }
@@ -392,7 +412,7 @@ public enum PJLinkClient {
                 Darwin.send(fd, ptr.baseAddress!.advanced(by: sent), bytes.count - sent, 0)
             }
             if n <= 0 {
-                if errno == EINTR { continue }
+                if errno == EINTR || errno == EAGAIN { continue }
                 throw PJLinkClientError.networkFailure("send errno \(errno)")
             }
             sent += n
@@ -412,6 +432,7 @@ public enum PJLinkClient {
             }
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let ready = Darwin.poll(&pfd, 1, Int32(max(20, Int(remaining * 1000))))
+            if ready < 0 && errno == EINTR { continue }
             if ready <= 0 {
                 if !buffer.isEmpty { break }
                 throw PJLinkClientError.responseTimedOut("read")

@@ -543,10 +543,7 @@ public enum OptomaClient {
             let prefix = (idx == 0) ? authPrefix : ""
             let payload = prefix + (cmd.hasSuffix("\r") ? cmd : (cmd + "\r"))
             let bytes = Array(payload.utf8)
-            let sent = bytes.withUnsafeBytes { ptr in
-                Darwin.send(fd, ptr.baseAddress!, bytes.count, 0)
-            }
-            guard sent == bytes.count else { return nil }
+            guard sendAll(fd: fd, bytes: bytes) else { return nil }
             if let rx = readAvailable(fd: fd, timeoutMs: 180), !rx.isEmpty {
                 let clean = rx.trimmingCharacters(in: .whitespacesAndNewlines)
                 if clean.uppercased().contains("ERR") {
@@ -582,10 +579,7 @@ public enum OptomaClient {
                 "Connection: close\r\n\r\n"
 
             let reqBytes = Array(req.utf8)
-            let sent = reqBytes.withUnsafeBytes { ptr in
-                Darwin.send(fd, ptr.baseAddress!, reqBytes.count, 0)
-            }
-            guard sent == reqBytes.count else { return lastStatus }
+            guard sendAll(fd: fd, bytes: reqBytes) else { return lastStatus }
 
             if let response = readAvailable(fd: fd, timeoutMs: Int32(timeout * 1000)),
                let firstLine = response.split(whereSeparator: \.isNewline).first {
@@ -699,10 +693,7 @@ public enum OptomaClient {
             handshake.append(contentsOf: pwdBytes)
         }
 
-        let hsSent = handshake.withUnsafeBytes { ptr in
-            Darwin.send(fd, ptr.baseAddress!, handshake.count, 0)
-        }
-        guard hsSent == handshake.count else { return nil }
+        guard sendAll(fd: fd, bytes: handshake) else { return nil }
 
         var hsReply = [UInt8](repeating: 0, count: 32)
         var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
@@ -717,10 +708,7 @@ public enum OptomaClient {
         for cmd in commands {
             let payload = cmd.hasSuffix("\r") ? cmd : (cmd + "\r")
             let bytes = Array(payload.utf8)
-            let sent = bytes.withUnsafeBytes { ptr in
-                Darwin.send(fd, ptr.baseAddress!, bytes.count, 0)
-            }
-            guard sent == bytes.count else { return nil }
+            guard sendAll(fd: fd, bytes: bytes) else { return nil }
             if let rx = readAvailable(fd: fd, timeoutMs: 180), !rx.isEmpty {
                 let clean = rx.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
@@ -758,10 +746,7 @@ public enum OptomaClient {
                 "Connection: close\r\n\r\n"
 
             let reqBytes = Array(req.utf8)
-            let sent = reqBytes.withUnsafeBytes { ptr in
-                Darwin.send(fd, ptr.baseAddress!, reqBytes.count, 0)
-            }
-            guard sent == reqBytes.count else { return lastStatus }
+            guard sendAll(fd: fd, bytes: reqBytes) else { return lastStatus }
 
             if let response = readAvailable(fd: fd, timeoutMs: Int32(timeout * 1000)),
                let firstLine = response.split(whereSeparator: \.isNewline).first {
@@ -869,10 +854,7 @@ public enum OptomaClient {
         for cmd in commands {
             let payload = cmd.hasSuffix("\r") ? cmd : (cmd + "\r")
             let bytes = Array(payload.utf8)
-            let sent = bytes.withUnsafeBytes { ptr in
-                Darwin.send(fd, ptr.baseAddress!, bytes.count, 0)
-            }
-            guard sent == bytes.count else { return nil }
+            guard sendAll(fd: fd, bytes: bytes) else { return nil }
             if let rx = readAvailable(fd: fd, timeoutMs: 160), !rx.isEmpty {
                 let clean = rx.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
@@ -910,10 +892,7 @@ public enum OptomaClient {
             formBody
 
         let reqBytes = Array(req.utf8)
-        let sent = reqBytes.withUnsafeBytes { ptr in
-            Darwin.send(fd, ptr.baseAddress!, reqBytes.count, 0)
-        }
-        guard sent == reqBytes.count else { return nil }
+        guard sendAll(fd: fd, bytes: reqBytes) else { return nil }
 
         guard let response = readAvailable(fd: fd, timeoutMs: Int32(timeout * 1000)),
               let firstLine = response.split(whereSeparator: \.isNewline).first else {
@@ -971,7 +950,28 @@ public enum OptomaClient {
         }
 
         _ = fcntl(fd, F_SETFL, flags)
+        let sec = max(1, Int(ceil(timeout)))
+        var tv = timeval(tv_sec: sec, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
         return fd
+    }
+
+    private static func sendAll(fd: Int32, bytes: [UInt8]) -> Bool {
+        bytes.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return true }
+            var total = 0
+            while total < rawBuf.count {
+                let n = Darwin.send(fd, base.advanced(by: total), rawBuf.count - total, 0)
+                if n > 0 {
+                    total += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    return false
+                }
+            }
+            return true
+        }
     }
 
     private static func readAvailable(fd: Int32, timeoutMs: Int32) -> String? {

@@ -84,6 +84,7 @@ struct AddProjectorSheet: View {
 struct PowerConfirmSheet: View {
     let request: AppModel.PowerConfirmRequest
     let onConfirm: () -> Void
+    let onCloseShutterInstead: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
@@ -96,7 +97,7 @@ struct PowerConfirmSheet: View {
                     Text(L("Mettre en veille \(Format.count(request.targets.count, "vidéoprojecteur")) ?", "Put \(request.targets.count) projector\(request.targets.count > 1 ? "s" : "") into standby?"))
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(Theme.text.swiftUI)
-                    Text(L("Pour un noir plateau immédiat sans couper la lampe/laser, utilisez plutôt « Fermer le volet (Noir) » (⌘B).", "For an instant stage blackout without powering down the lamp/laser, use \"Close Shutter (Blackout)\" (⌘B) instead."))
+                    Text(L("Pour un noir plateau immédiat sans couper la lampe/laser, utiliser plutôt « Fermer le volet (Noir) » (⌘B).", "For an instant stage blackout without powering down the lamp/laser, use \"Close Shutter (Blackout)\" (⌘B) instead."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textDim.swiftUI)
                         .fixedSize(horizontal: false, vertical: true)
@@ -116,7 +117,7 @@ struct PowerConfirmSheet: View {
             .padding(10)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.04)))
 
-            Text(L("Astuce : maintenez la touche ⌥ (Option) en cliquant sur « Veille » pour ignorer cette confirmation.", "Tip: hold ⌥ (Option) while clicking \"Standby\" to bypass this confirmation."))
+            Text(L("Astuce : maintenir la touche ⌥ (Option) en cliquant sur « Veille » pour ignorer cette confirmation.", "Tip: hold ⌥ (Option) while clicking \"Standby\" to bypass this confirmation."))
                 .font(.system(size: 10.5))
                 .foregroundStyle(Theme.textFaint.swiftUI)
 
@@ -125,7 +126,7 @@ struct PowerConfirmSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Spacer()
                 TextButton(title: L("Fermer le volet (Noir) plutôt", "Close Shutter (Blackout) Instead"), symbol: "eye.slash.fill", tint: Theme.accent.swiftUI) {
-                    onCancel()
+                    onCloseShutterInstead()
                 }
                 TextButton(title: L("Éteindre (POWR 0)", "Power Off (POWR 0)"), symbol: "power", destructive: true) {
                     onConfirm()
@@ -253,7 +254,7 @@ struct OSCGuideSheet: View {
     var body: some View {
         let oscPort = model.fleet.oscServer?.port ?? kSimplePJDefaultOSCInPort
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
+            HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(L("Pilotage OSC, API HTTP & Serveur MCP — SimplePJ", "OSC Control, HTTP API & MCP Server — SimplePJ"))
                         .font(.system(size: 16, weight: .semibold))
@@ -261,13 +262,17 @@ struct OSCGuideSheet: View {
                     Text(L("Pilotage direct en UDP (port :\(oscPort)) depuis QLab, Millumin, Chataigne, TouchOSC, OSCScore, eMotion ou Max/MSP. Le préfixe /simplepj est optionnel.", "Direct UDP control (port :\(oscPort)) from QLab, Millumin, Chataigne, TouchOSC, OSCScore, eMotion, or Max/MSP. Leading /simplepj prefix is optional."))
                         .font(.system(size: 11.5))
                         .foregroundStyle(Theme.textDim.swiftUI)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
-                if let last = model.fleet.lastOSCMessage {
-                    Chip(text: "RX \(last)", tint: Theme.alive.swiftUI)
+                Spacer(minLength: 10)
+                HStack(spacing: 6) {
+                    if let last = model.fleet.lastOSCMessage {
+                        Chip(text: "RX \(last)", tint: Theme.alive.swiftUI)
+                    }
+                    Chip(text: "OSC UDP :\(oscPort)", tint: Theme.osc.swiftUI, filled: true)
+                    Chip(text: "HTTP/MCP :\(model.fleet.httpPort)", tint: Theme.tcp.swiftUI)
                 }
-                Chip(text: "OSC UDP :\(oscPort)", tint: Theme.osc.swiftUI, filled: true)
-                Chip(text: "HTTP/MCP :\(model.fleet.httpPort)", tint: Theme.tcp.swiftUI)
+                .fixedSize()
             }
 
             Rectangle().fill(Theme.separator.swiftUI).frame(height: 1)
@@ -297,17 +302,18 @@ struct OSCGuideSheet: View {
                                     Text(addr)
                                         .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(Theme.osc.swiftUI)
-                                        .frame(width: 175, alignment: .leading)
+                                        .frame(width: 148, alignment: .leading)
                                     Text(arg)
                                         .font(.system(size: 10.5, design: .monospaced))
                                         .foregroundStyle(Theme.accent.swiftUI)
-                                        .frame(width: 145, alignment: .leading)
+                                        .frame(width: 132, alignment: .leading)
                                         .lineLimit(1)
                                     Text(desc)
                                         .font(.system(size: 11))
                                         .foregroundStyle(Theme.textDim.swiftUI)
-                                        .lineLimit(1)
-                                    Spacer()
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
                                     Image(systemName: "doc.on.doc")
                                         .font(.system(size: 10))
                                         .foregroundStyle(Theme.textFaint.swiftUI)
@@ -322,21 +328,24 @@ struct OSCGuideSheet: View {
                     }
                 }
             }
-            .frame(height: 255)
+            .frame(height: 245)
 
             SectionHeader(L("Serveur MCP (simplepj-mcp), AppleScript, CLI & API HTTP", "MCP Server (simplepj-mcp), AppleScript, CLI & HTTP API"))
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(verbatim: "MCP (stdio) : /Applications/SimplePJ.app/Contents/MacOS/simplepj-mcp  (simplepj_state, simplepj_shutter, simplepj_input, simplepj_snapshot…)")
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Theme.tcp.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 Text(verbatim: "AppleScript : tell application \"SimplePJ\" to AvMute 0   |   PowerOn 0   |   PowerOff 0   |   Inpt {31, 0}")
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Theme.text.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 Text(verbatim: "CLI : SimplePJ --cmd all shutter-close   |   HTTP : POST http://127.0.0.1:\(model.fleet.httpPort)/v1/shutter {\"target\":\"all\",\"closed\":true}")
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(Theme.textDim.swiftUI)
+                    .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
 
@@ -350,7 +359,7 @@ struct OSCGuideSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 760)
+        .frame(width: 800)
         .background(Theme.panel.swiftUI)
         .preferredColorScheme(.dark)
     }
@@ -430,6 +439,12 @@ struct AboutSheet: View {
                                 .background(Capsule().fill(Theme.accent.swiftUI))
                         }
                         .buttonStyle(.plain)
+                        if !AppVersion.current.buildDateLabel.isEmpty {
+                            Text(AppVersion.current.buildDateLabel)
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.textFaint.swiftUI)
+                        }
                     }
                     Text(L("Contrôleur de vidéoprojecteurs PJLink natif ultra-léger — volets, entrées, groupes #tags, simulateur & OSC/MCP", "Ultra-lightweight native PJLink projector controller — shutters, inputs, #tag groups, simulator & OSC/MCP"))
                         .font(.system(size: 12, weight: .medium))
@@ -522,12 +537,15 @@ struct AboutSheet: View {
                         systemImage: "arrow.down.circle"
                     )
                     .font(.system(size: 11.5))
+                    .fixedSize()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(model.updater.availableRelease != nil ? Theme.accent.swiftUI : Theme.textDim.swiftUI)
 
                 Button { close(); openHelp() } label: {
-                    Label(L("Guide (⌘?)", "Guide (⌘?)"), systemImage: "book.closed").font(.system(size: 11.5))
+                    Label(L("Guide (⌘?)", "Guide (⌘?)"), systemImage: "book.closed")
+                        .font(.system(size: 11.5))
+                        .fixedSize()
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.textDim.swiftUI)
@@ -563,8 +581,8 @@ struct ShortcutsSheet: View {
                 ("⌘B", L("NOIR PLATEAU : Fermer les volets de la cible (AVMT 31)", "STAGE BLACKOUT: Close target shutters (AVMT 31)")),
                 ("⇧⌘B", L("Ouvrir les volets de la cible (AVMT 30)", "Open target shutters (AVMT 30)")),
                 ("⌃⌘F", L("Geler / Dégeler l'image sur la cible (FREZ)", "Toggle image freeze on target (FREZ)")),
-                ("⌘G", L("Afficher / Masquer la grille de calage (Optoma ZU / Epson EB-L)", "Toggle alignment grid (Optoma ZU / Epson EB-L)")),
-                ("↑ ↓ ← →", L("Lens Shift H/V du projecteur sélectionné (Optoma / Epson)", "Lens Shift H/V on selected projector (Optoma / Epson)")),
+                ("⌘G", L("Afficher / Masquer la grille de calage (Panasonic / Epson / Optoma)", "Toggle alignment grid (Panasonic / Epson / Optoma)")),
+                ("↑ ↓ ← →", L("Lens Shift H/V du projecteur sélectionné (Panasonic / Epson / Optoma)", "Lens Shift H/V on selected projector (Panasonic / Epson / Optoma)")),
                 ("⇧ + ↑ ↓ ← →", L("Lens Shift rapide (×3 pas moteur)", "Fast Lens Shift (×3 motor steps)")),
                 (L("⌥ + Clic Veille", "⌥ + Click Standby"), L("Mettre en veille sans fenêtre de confirmation", "Put into standby without confirmation dialog")),
             ]),
@@ -579,7 +597,7 @@ struct ShortcutsSheet: View {
             ]),
             (L("Navigation & Affichage", "Navigation & View"), [
                 ("⌘1 / ⌘2", L("Basculer entre la vue Plateau (cartes) et la vue Liste", "Switch between Stage view (cards) and List view")),
-                ("⌘A", L("Tout sélectionner", "Select all")),
+                ("⌥⌘A / ⇧⌘C", L("Tout sélectionner dans le parc / Copier les adresses IP", "Select all projectors / Copy IP addresses")),
                 ("⌘F", L("Filtrer par nom, #tag, IP ou modèle", "Filter by name, #tag, IP, or model")),
                 ("⏎", L("Renommer / #grouper le projecteur sélectionné", "Rename / #tag selected projector")),
                 ("⌥⌘S / ⌥⌘I", L("Afficher ou masquer la barre latérale / l'inspecteur", "Show or hide sidebar / inspector")),
@@ -806,7 +824,7 @@ struct HelpManualSheet: View {
                 icon: "eye.slash.fill",
                 tint: Theme.accent,
                 title: L("Volet optique (Noir plateau) vs Extinction", "Optical Shutter (Stage Blackout) vs Power Off"),
-                text: L("En spectacle, utilisez toujours « VOLET FERMÉ · NOIR » (AVMT 31, raccourci ⌘B) pour couper le faisceau instantanément. L'extinction (« Veille », POWR 0) demande une confirmation de sécurité (maintenez ⌥ pour contourner).", "During a show, always use \"SHUTTER CLOSED · BLACKOUT\" (AVMT 31, shortcut ⌘B) to cut the beam instantly. Powering off (\"Standby\", POWR 0) asks for safety confirmation (hold ⌥ to bypass).")
+                text: L("En spectacle, utiliser toujours « VOLET FERMÉ · NOIR » (AVMT 31, raccourci ⌘B) pour couper le faisceau instantanément. L'extinction (« Veille », POWR 0) demande une confirmation de sécurité (maintenir ⌥ pour contourner).", "During a show, always use \"SHUTTER CLOSED · BLACKOUT\" (AVMT 31, shortcut ⌘B) to cut the beam instantly. Powering off (\"Standby\", POWR 0) asks for safety confirmation (hold ⌥ to bypass).")
             )
         }
     }
@@ -957,7 +975,7 @@ struct PreferencesView: View {
     var body: some View {
         @Bindable var fleet = model.fleet
         @Bindable var updater = model.updater
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 12) {
             SectionHeader(L("Langue & Surveillance PJLink", "Language & PJLink Polling"))
             FieldRow(L("Langue", "Language"), width: 170) {
                 Picker("", selection: $model.language) {
@@ -1033,10 +1051,10 @@ struct PreferencesView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.textDim.swiftUI)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(20)
-        .frame(width: 460, height: 460)
+        .frame(width: 480, height: 500)
         .background(Theme.panel.swiftUI)
         .preferredColorScheme(.dark)
         .onAppear {

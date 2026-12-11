@@ -204,8 +204,8 @@ struct ProjectorCard: View {
                     .disabled(!online)
                     .help(
                         hasGrid
-                            ? L("Masquer la grille de calage", "Hide Alignment Grid")
-                            : L("Afficher la grille de calage (Optoma TCP:23 / Epson ESC/VP.net:3629)", "Show Alignment Grid (Optoma TCP:23 / Epson ESC/VP.net:3629)")
+                            ? L("Masquer la grille de calage (⌘G)", "Hide Alignment Grid (⌘G)")
+                            : L("Afficher la grille de calage (Panasonic NTCONTROL:1024 / Epson ESC/VP.net:3629 / Optoma TCP:23) (⌘G)", "Show Alignment Grid (Panasonic NTCONTROL:1024 / Epson ESC/VP.net:3629 / Optoma TCP:23) (⌘G)")
                     )
                 }
             }
@@ -229,6 +229,10 @@ struct ProjectorCard: View {
                     Text(displayRes)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle((res == "Aucun signal" || res == "No signal") ? Theme.textFaint.swiftUI : Theme.textDim.swiftUI)
+                } else if projector.connectionState == .online && projector.pjlinkClass >= 2 && projector.power == .standby {
+                    Text(L("Aucun signal", "No signal"))
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Theme.textFaint.swiftUI)
                 }
             }
 
@@ -435,18 +439,18 @@ struct ProjectorTableView: View {
     }
 
     private var headerRow: some View {
-        HStack(spacing: 6) {
-            sortHeader(L("État", "State"), col: .status, width: 52)
+        HStack(spacing: 5) {
+            sortHeader(L("État", "State"), col: .status, width: 48)
             sortHeader(L("Projecteur", "Projector"), col: .name, width: nil)
-            sortHeader(L("Adresse IP", "IP Address"), col: .ip, width: 72)
-            sortHeader(L("Modèle", "Model"), col: .model, width: 92)
-            sortHeader(L("Alim.", "Power"), col: .power, width: 68)
-            sortHeader(L("Volet / Mute", "Shutter / Mute"), col: .shutter, width: 112)
-            sortHeader(L("Entrée", "Input"), col: .input, width: 102)
-            sortHeader(L("Lampe", "Lamp"), col: .lamp, width: 62)
-            sortHeader(L("Latence", "Latency"), col: .latency, width: 54, alignment: .trailing)
+            sortHeader("IP", col: .ip, width: 70)
+            sortHeader(L("Modèle", "Model"), col: .model, width: 88)
+            sortHeader(L("Alim.", "Power"), col: .power, width: 64)
+            sortHeader(L("Volet / Mute", "Shutter / Mute"), col: .shutter, width: 106)
+            sortHeader(L("Entrée", "Input"), col: .input, width: 96)
+            sortHeader(L("Lampe", "Lamp"), col: .lamp, width: 58)
+            sortHeader(L("Latence", "Latency"), col: .latency, width: 50, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: 28)
         .background(Theme.header.swiftUI)
     }
@@ -486,9 +490,9 @@ struct ProjectorTableView: View {
         let online = pj.connectionState == .online
         let rowBg = selected ? Theme.laneSelected.swiftUI : (index.isMultiple(of: 2) ? Theme.lane.swiftUI : Theme.laneAlt.swiftUI)
 
-        return HStack(spacing: 6) {
+        return HStack(spacing: 5) {
             // Status
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(Theme.statusColor(pj).swiftUI)
                     .frame(width: 7, height: 7)
@@ -497,7 +501,7 @@ struct ProjectorTableView: View {
                     .foregroundStyle(online ? Theme.text.swiftUI : Theme.textDim.swiftUI)
                     .lineLimit(1)
             }
-            .frame(width: 52, alignment: .leading)
+            .frame(width: 48, alignment: .leading)
 
             // Name + Tag
             HStack(spacing: 5) {
@@ -512,21 +516,21 @@ struct ProjectorTableView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
 
             // IP
             Text(pj.endpointLabel)
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.text.swiftUI)
                 .lineLimit(1)
-                .frame(width: 72, alignment: .leading)
+                .frame(width: 70, alignment: .leading)
 
             // Model
             Text(pj.hardwareTitle.isEmpty ? "—" : pj.hardwareTitle)
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.textDim.swiftUI)
                 .lineLimit(1)
-                .frame(width: 92, alignment: .leading)
+                .frame(width: 88, alignment: .leading)
 
             // Direct segmented Power switch: [ ON | OFF ]
             HStack(spacing: 0) {
@@ -550,7 +554,7 @@ struct ProjectorTableView: View {
             }
             .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.04)))
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
-            .frame(width: 68, alignment: .leading)
+            .frame(width: 64, alignment: .leading)
 
             // Direct segmented Shutter + Audio Mute: [ OUV | NOIR ] + speaker
             HStack(spacing: 3) {
@@ -596,7 +600,7 @@ struct ProjectorTableView: View {
                 .disabled(!online)
                 .help(pj.shutter.isAudioMuted ? L("Rétablir le son (AVMT 20)", "Unmute audio (AVMT 20)") : L("Couper le son (AVMT 21)", "Mute audio (AVMT 21)"))
             }
-            .frame(width: 112, alignment: .leading)
+            .frame(width: 106, alignment: .leading)
 
             // Direct 1-click Input Dropdown Menu + Signal resolution
             Menu {
@@ -634,7 +638,7 @@ struct ProjectorTableView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .disabled(!online)
-            .frame(width: 102, alignment: .leading)
+            .frame(width: 96, alignment: .leading)
             .help(L("Changer l'entrée vidéo (%1INPT)", "Switch video input (%1INPT)"))
 
             // Clickable Lamp & ERST Health Popover
@@ -655,7 +659,7 @@ struct ProjectorTableView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: 62, alignment: .leading)
+            .frame(width: 58, alignment: .leading)
             .help(L("Détail des lampes, du filtre et des 6 capteurs ERST", "Lamp, filter, and 6-sensor ERST diagnostics"))
             .popover(
                 isPresented: Binding(
@@ -671,9 +675,10 @@ struct ProjectorTableView: View {
             Text(Format.latency(pj.latencyMs))
                 .font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(Theme.textFaint.swiftUI)
-                .frame(width: 54, alignment: .trailing)
+                .lineLimit(1)
+                .frame(width: 50, alignment: .trailing)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: 38)
         .background(rowBg)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.03)).frame(height: 1) }

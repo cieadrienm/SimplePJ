@@ -5,7 +5,7 @@ public final class SimplePJMCPServer {
     let apiBase: String
     let version: String
 
-    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17930", version: String = "1.0.0") {
+    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17930", version: String = "1.2.0") {
         self.transport = transport
         self.apiBase = apiBase
         self.version = version
@@ -122,7 +122,8 @@ public final class SimplePJMCPServer {
             return textResult(try call("POST", "/command", body: args))
         case "simplepj_snapshot":
             let view = (args["view"] as? String) ?? ""
-            let suffix = view.isEmpty ? "" : "?view=\(view)"
+            let encodedView = view.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? view
+            let suffix = encodedView.isEmpty ? "" : "?view=\(encodedView)"
             let response = try call("GET", "/snapshot.png" + suffix)
             return imageResult(response, caption: "Snapshot of the SimplePJ window.")
         default:

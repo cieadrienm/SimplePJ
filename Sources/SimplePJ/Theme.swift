@@ -97,7 +97,10 @@ extension NSColor {
 enum Format {
     static func latency(_ ms: Double?) -> String {
         guard let ms, ms.isFinite else { return "—" }
-        if ms < 10 { return String(format: "%.1f ms", ms).replacingOccurrences(of: ".", with: ",") }
+        if ms < 10 {
+            let formatted = String(format: "%.1f ms", ms)
+            return Localization.isEnglish ? formatted : formatted.replacingOccurrences(of: ".", with: ",")
+        }
         return String(format: "%.0f ms", ms)
     }
 

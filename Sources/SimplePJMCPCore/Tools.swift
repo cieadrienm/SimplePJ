@@ -67,7 +67,7 @@ public let simplePJToolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "simplepj_pattern",
-        "description": "Displays or hides the internal test pattern / alignment grid on Optoma ProScene (ZU920ST) via TCP :23 (~00195) / HTTP :80 and Epson Pro L (EB-L1755U) via ESC/VP.net :3629 (POPPAT / KEY 90) / HTTP /cgi-bin/directsend.",
+        "description": "Displays or hides the internal test pattern / alignment grid on Panasonic PT-RZ/RQ/MZ via NTCONTROL :1024 (00OTS:nn) / HTTP /cgi-bin/proj_ctl.cgi, Epson Pro L (EB-L1755U) via ESC/VP.net :3629 (POPPAT / KEY 90) / HTTP /cgi-bin/directsend, and Optoma ProScene (ZU920ST) via TCP :23 (~00195) / HTTP :80.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -79,7 +79,7 @@ public let simplePJToolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "simplepj_lens",
-        "description": "Controls the motorized optical block (Lens Shift Up/Down/Left/Right, Focus +/-, Zoom +/-, Distortion +/- for ELPLU03/03S, Center, Unlock/Lock) on Optoma ProScene (ZU920ST) and Epson Pro L (EB-L1755U + ELPLU03/ELPLU03S).",
+        "description": "Controls the motorized optical block (Lens Shift Up/Down/Left/Right, Focus +/-, Zoom +/-, Distortion +/- for ELPLU03/03S, Center, Unlock/Lock) on Panasonic PT-RZ/RQ/MZ (NTCONTROL :1024), Epson Pro L (EB-L1755U + ELPLU03/ELPLU03S), and Optoma ProScene (ZU920ST).",
         "inputSchema": [
             "type": "object",
             "properties": [

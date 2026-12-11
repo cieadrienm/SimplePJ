@@ -81,10 +81,17 @@ enum Snapshot {
         case "help":
             png = renderOffscreenPNG(HelpManualSheet(openShortcuts: {}, close: {}), size: CGSize(width: 760, height: 520))
         case "shortcuts":
-            png = renderOffscreenPNG(ShortcutsSheet(close: {}), size: CGSize(width: 860, height: 420))
+            png = renderOffscreenPNG(ShortcutsSheet(close: {}), size: CGSize(width: 860, height: 370))
         case "osc":
             SyntheticFleet.load(into: model)
-            png = renderOffscreenPNG(OSCGuideSheet(model: model, close: {}), size: CGSize(width: 760, height: 480))
+            png = renderOffscreenPNG(OSCGuideSheet(model: model, close: {}), size: CGSize(width: 800, height: 520))
+        case "settings", "preferences":
+            SyntheticFleet.load(into: model)
+            png = renderOffscreenPNG(PreferencesView(model: model), size: CGSize(width: 480, height: 500))
+        case "multiselect":
+            SyntheticFleet.load(into: model)
+            model.fleet.selection = Set(model.fleet.projectors.prefix(2).map(\.id))
+            png = renderOffscreenPNG(model: model)
         default:
             SyntheticFleet.load(into: model)
             model.viewMode = .cards

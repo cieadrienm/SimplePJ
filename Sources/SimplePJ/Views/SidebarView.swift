@@ -45,7 +45,7 @@ struct SidebarView: View {
             filterRow(
                 filter: .shutterClosed,
                 symbol: "eye.slash.fill",
-                title: L("Volet fermé (Noir)", "Shutter Closed (Blackout)"),
+                title: L("Volet fermé", "Shutter Closed"),
                 count: fleet.shutterClosedCount,
                 tint: Theme.accent.swiftUI
             )
@@ -59,7 +59,7 @@ struct SidebarView: View {
             filterRow(
                 filter: .alerts,
                 symbol: "exclamationmark.triangle.fill",
-                title: L("Alertes & Mots de passe", "Alerts & Passwords"),
+                title: L("Alertes & Accès", "Alerts & Auth"),
                 count: fleet.alertCount,
                 tint: Theme.danger.swiftUI
             )
@@ -83,7 +83,7 @@ struct SidebarView: View {
                 }
             }
             if tags.isEmpty {
-                Text(L("Ajoutez des #tags au nom d'un projecteur (ex. #face, #cyclo, #sol) pour créer des groupes de plateau.", "Add #tags to a projector's name (e.g. #front, #cyclo, #floor) to create stage groups."))
+                Text(L("Ajouter des #tags au nom d'un projecteur (ex. #face, #cyclo, #sol) pour créer des groupes de plateau.", "Add #tags to a projector's name (e.g. #front, #cyclo, #floor) to create stage groups."))
                     .font(.system(size: 10.5))
                     .foregroundStyle(Theme.textFaint.swiftUI)
                     .fixedSize(horizontal: false, vertical: true)

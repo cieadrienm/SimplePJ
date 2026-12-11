@@ -21,8 +21,8 @@ Contrôleur de vidéoprojecteurs **PJLink (Classe 1 & Classe 2)** natif, ultra-l
   - Scan parallèle du port TCP `4352` sur tout un `/24` en ~1,5 s + broadcast UDP `%2SRCH` (Classe 2) + association automatique de l'adresse MAC depuis la table ARP (pour le **Wake-on-LAN** et le suivi DHCP).
   - **Déverrouillage automatique** : sur un projecteur protégé par `PJLINK 1` (`ERRA`), teste en un clic les mots de passe d'usine courants (*panasonic*, *admin*, *pjlink*, *JBMIA*, *0000*, *1234*, *EPSONWEB*…).
 - **Pensé pour le plateau : Groupes `#tags`, Barre Maîtresse & Simulateur** :
-  - **Groupes par `#tags`** : nommez un projecteur `Face Cour #face #cour` ou `Cyclo Haut #cyclo` pour créer instantanément des groupes filtrables et pilotables d'un clic droit ou en OSC.
-  - **Barre Maîtresse de plateau** : déclenchez un **Noir plateau (`⌘B`)**, l'ouverture des volets (`⇧⌘B`), le gel d'image ou un changement d'entrée synchronisé sur tout le parc, un groupe ou une sélection multiple.
+  - **Groupes par `#tags`** : nommer un projecteur `Face Cour #face #cour` ou `Cyclo Haut #cyclo` pour créer instantanément des groupes filtrables et pilotables d'un clic droit ou en OSC.
+  - **Barre Maîtresse de plateau** : déclencher un **Noir plateau (`⌘B`)**, l'ouverture des volets (`⇧⌘B`), le gel d'image ou un changement d'entrée synchronisé sur tout le parc, un groupe ou une sélection multiple.
   - **Simulateur de plateau intégré (4 VP)** : lance en un clic 4 vrais serveurs TCP PJLink Classe 2 sur `127.0.0.1` (*Panasonic PT-RZ990*, *Epson EB-PU2010B*, *Barco UDX-4K32*) pour préparer et tester une conduite hors plateau.
 - **Pilotage externe OSC, HTTP & Ligne de commande** :
   - **OSC UDP sur `:9130`** (`SIMPLEPJ_OSC_IN_PORT`) : `/simplepj/all/shutter 1`, `/simplepj/group/face/shutter 0`, `/simplepj/pj/1/input 31`, `/simplepj/pj/face-cour/power 1`…
@@ -58,5 +58,5 @@ swift test
 
 ## Crédits & Licence
 
-**Adrien Mondot · cie Adrien M** (Compagnie Adrien M) — Bundle ID : `net.cieadrienm.simplepj`.
+**Adrien Mondot · cie Adrien M** (Compagnie Adrien M) — Bundle ID : `net.cieadrienm.simplepj` — [adrien-m.net/software](https://adrien-m.net/software).
 Distribué sous licence publique générale GNU (GPL v3+). Voir [`LICENSE`](LICENSE).

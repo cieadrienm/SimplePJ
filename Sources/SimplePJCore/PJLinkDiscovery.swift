@@ -370,6 +370,7 @@ public enum PJLinkDiscovery {
                 pollfd(fd: resolved[i] ? -1 : pending[i].fd, events: Int16(POLLOUT), revents: 0)
             }
             let ready = Darwin.poll(&pollFDs, nfds_t(pollFDs.count), remainingMs)
+            if ready < 0 && errno == EINTR { continue }
             if ready <= 0 { break }
 
             for i in 0..<pending.count where !resolved[i] {

@@ -326,10 +326,12 @@ public final class PJLinkSimulatedServer: @unchecked Sendable {
         case "AVMT":
             if param == "?" { return "\(prefix)\(shutterState.rawValue)" }
             switch param {
-            case "11": shutterState = .videoMuted; return "\(prefix)OK"
-            case "21": shutterState = .audioMuted; return "\(prefix)OK"
+            case "11": shutterState = shutterState.applying(videoMute: true); return "\(prefix)OK"
+            case "10": shutterState = shutterState.applying(videoMute: false); return "\(prefix)OK"
+            case "21": shutterState = shutterState.applying(audioMute: true); return "\(prefix)OK"
+            case "20": shutterState = shutterState.applying(audioMute: false); return "\(prefix)OK"
             case "31": shutterState = .videoAndAudioMuted; return "\(prefix)OK"
-            case "10", "20", "30": shutterState = .open; return "\(prefix)OK"
+            case "30": shutterState = .open; return "\(prefix)OK"
             default: return "\(prefix)ERR2"
             }
 

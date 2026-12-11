@@ -3,10 +3,24 @@ import CryptoKit
 import Foundation
 import Observation
 
-/// Lightweight, zero-dependency self-updater for the Simple app family.
-/// Supports both a static JSON manifest (`SimpleUpdateURL` / `SIMPLE_UPDATE_URL`)
-/// and the GitHub Releases API (`https://api.github.com/repos/cieadrienm/SimplePJ/releases/latest`),
-/// with SHA-256 + Apple `codesign` verification and atomic `.app` replacement.
+/// Lightweight, zero-dependency self-updater for cie Adrien M macOS apps (public & internal).
+///
+/// Feed resolution order:
+/// 1. `SIMPLE_UPDATE_URL` environment variable
+/// 2. `UserDefaults` key `<bundleID>.updateURL`
+/// 3. `Info.plist` key `SimpleUpdateURL`
+/// 4. GitHub Releases API fallback (`https://api.github.com/repos/<githubRepo>/releases/latest`)
+///
+/// Optional Bearer token resolution order (for private internal update channels):
+/// 1. `SIMPLE_UPDATE_TOKEN` environment variable
+/// 2. `UserDefaults` key `<bundleID>.updateToken`
+/// 3. `Info.plist` key `SimpleUpdateToken`
+///
+/// Features:
+/// - Multi-app JSON manifest keyed by `CFBundleIdentifier` or `appName`, single-app manifest, or GitHub Releases API
+/// - Streaming disk download with real-time progress (`0.0...1.0`) suitable for 100+ MB bundles
+/// - Streaming SHA-256 verification + `codesign --verify --deep --strict` + `TeamIdentifier` match
+/// - Atomic `.app` replacement and relaunch (safe with spaces and parentheses in bundle names)
 @Observable
 @MainActor
 public final class SimpleUpdater {
@@ -38,14 +52,17 @@ public final class SimpleUpdater {
         }
 
         public var localizedNotes: String {
-            if Localization.isEnglish {
+            if !SimpleUpdater.isFrench {
                 if let en = notesEN, !en.isEmpty { return en }
                 if let fr = notesFR, !fr.isEmpty { return fr }
             } else {
                 if let fr = notesFR, !fr.isEmpty { return fr }
                 if let en = notesEN, !en.isEmpty { return en }
             }
-            return L("Mise à jour de maintenance et d'améliorations.", "Maintenance and feature update.")
+            return SimpleUpdater.tr(
+                "Mise à jour de maintenance et d'améliorations.",
+                "Maintenance and feature update."
+            )
         }
     }
 
@@ -79,9 +96,9 @@ public final class SimpleUpdater {
     }
 
     public init(
-        appName: String = "SimplePJ",
-        bundleID: String = "net.cieadrienm.simplepj",
-        githubRepo: String = "cieadrienm/SimplePJ",
+        appName: String,
+        bundleID: String,
+        githubRepo: String = "",
         currentVersion: String? = nil,
         currentBuild: Int? = nil,
         startAutoCheck: Bool = true
@@ -115,9 +132,22 @@ public final class SimpleUpdater {
         }
     }
 
-    // MARK: - Feed URL Resolution
+    // MARK: - Localization Helper (zero external dependency)
 
-    public var configuredFeedURL: URL {
+    public nonisolated static var isFrench: Bool {
+        if let lang = ProcessInfo.processInfo.environment["SIMPLE_LANG"]?.lowercased(), !lang.isEmpty {
+            return lang.hasPrefix("fr")
+        }
+        return Locale.preferredLanguages.first?.lowercased().hasPrefix("fr") ?? true
+    }
+
+    public nonisolated static func tr(_ fr: String, _ en: String) -> String {
+        isFrench ? fr : en
+    }
+
+    // MARK: - Feed URL & Auth Token Resolution
+
+    public var configuredFeedURL: URL? {
         if let env = ProcessInfo.processInfo.environment["SIMPLE_UPDATE_URL"],
            !env.isEmpty, let url = URL(string: env) {
             return url
@@ -130,12 +160,47 @@ public final class SimpleUpdater {
            !plistURL.isEmpty, let url = URL(string: plistURL) {
             return url
         }
-        return URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest")!
+        if !githubRepo.isEmpty {
+            return URL(string: "https://api.github.com/repos/\(githubRepo)/releases/latest")
+        }
+        return nil
+    }
+
+    public var configuredAuthToken: String? {
+        if let env = ProcessInfo.processInfo.environment["SIMPLE_UPDATE_TOKEN"], !env.isEmpty {
+            return env
+        }
+        if let custom = UserDefaults.standard.string(forKey: defaultsPrefix + "updateToken"), !custom.isEmpty {
+            return custom
+        }
+        if let plistToken = Bundle.main.infoDictionary?["SimpleUpdateToken"] as? String, !plistToken.isEmpty {
+            return plistToken
+        }
+        return nil
+    }
+
+    public nonisolated static func makeRequest(
+        for url: URL,
+        appName: String,
+        currentVersion: String,
+        authToken: String?,
+        acceptJSON: Bool,
+        timeoutInterval: TimeInterval = 15.0
+    ) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeoutInterval)
+        if acceptJSON {
+            request.setValue("application/vnd.github+json, application/json", forHTTPHeaderField: "Accept")
+        }
+        request.setValue("\(appName)/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+        if let token = authToken, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
+        return request
     }
 
     // MARK: - Version Comparison & Feed Parsing
 
-    /// Compares two semantic version strings (and optional build numbers).
+    /// Compares two semantic version strings (including pre-release tags and optional build numbers).
     /// Returns `true` iff `(candidateVersion, candidateBuild)` is strictly newer than `(currentVersion, currentBuild)`.
     public nonisolated static func isNewer(
         candidateVersion: String,
@@ -143,13 +208,21 @@ public final class SimpleUpdater {
         thanVersion currentVersion: String,
         currentBuild: Int? = nil
     ) -> Bool {
-        let candParts = normalizeVersion(candidateVersion)
-        let currParts = normalizeVersion(currentVersion)
-        let count = max(candParts.count, currParts.count)
+        let cand = parseVersion(candidateVersion)
+        let curr = parseVersion(currentVersion)
+        let count = max(cand.core.count, curr.core.count)
         for i in 0..<count {
-            let a = i < candParts.count ? candParts[i] : 0
-            let b = i < currParts.count ? currParts[i] : 0
+            let a = i < cand.core.count ? cand.core[i] : 0
+            let b = i < curr.core.count ? curr.core[i] : 0
             if a != b { return a > b }
+        }
+        switch (cand.preRelease, curr.preRelease) {
+        case (nil, .some): return true
+        case (.some, nil): return false
+        case let (lPre?, rPre?) where lPre != rPre:
+            return lPre.localizedStandardCompare(rPre) == .orderedDescending
+        default:
+            break
         }
         if let cb = candidateBuild, let curB = currentBuild {
             return cb > curB
@@ -157,11 +230,16 @@ public final class SimpleUpdater {
         return false
     }
 
-    private nonisolated static func normalizeVersion(_ raw: String) -> [Int] {
+    private nonisolated static func parseVersion(_ raw: String) -> (core: [Int], preRelease: String?) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
-        let core = trimmed.split(separator: "-").first.map(String.init) ?? trimmed
-        return core.split(separator: ".").map { Int($0) ?? 0 }
+        let parts = trimmed.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+        let coreStr = parts.first.map(String.init) ?? trimmed
+        let pre = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+        let core = coreStr.split(separator: ".").map { part in
+            Int(part.prefix { $0.isNumber }) ?? 0
+        }
+        return (core, (pre?.isEmpty == false) ? pre : nil)
     }
 
     /// Parses either a custom JSON manifest (single-app or multi-app keyed by `bundleID`) or a GitHub Release JSON payload.
@@ -169,7 +247,7 @@ public final class SimpleUpdater {
         let json = try JSONSerialization.jsonObject(with: data, options: [])
         guard let dict = json as? [String: Any] else {
             throw NSError(domain: "SimpleUpdater", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: L("Réponse JSON de mise à jour invalide.", "Invalid update JSON response.")
+                NSLocalizedDescriptionKey: tr("Réponse JSON de mise à jour invalide.", "Invalid update JSON response.")
             ])
         }
 
@@ -214,7 +292,10 @@ public final class SimpleUpdater {
         }
 
         throw NSError(domain: "SimpleUpdater", code: 2, userInfo: [
-            NSLocalizedDescriptionKey: L("Aucune archive .zip de mise à jour trouvée.", "No update .zip archive found.")
+            NSLocalizedDescriptionKey: tr(
+                "Aucune mise à jour publiée pour \(appName).",
+                "No published update found for \(appName)."
+            )
         ])
     }
 
@@ -223,7 +304,7 @@ public final class SimpleUpdater {
               let urlStr = (dict["url"] as? String) ?? (dict["download_url"] as? String),
               let url = URL(string: urlStr) else {
             throw NSError(domain: "SimpleUpdater", code: 3, userInfo: [
-                NSLocalizedDescriptionKey: L("Manifeste de mise à jour incomplet.", "Incomplete update manifest.")
+                NSLocalizedDescriptionKey: tr("Manifeste de mise à jour incomplet.", "Incomplete update manifest.")
             ])
         }
         let build = (dict["build"] as? Int) ?? (dict["build"] as? String).flatMap(Int.init)
@@ -258,33 +339,78 @@ public final class SimpleUpdater {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    // MARK: - Network Check & Atomic Installation
+    public nonisolated static func sha256Hex(ofFileAt url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 1_048_576)
+            guard let chunk, !chunk.isEmpty else { break }
+            hasher.update(data: chunk)
+        }
+        let digest = hasher.finalize()
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    public nonisolated static func verifySHA256(of data: Data, expected: String?) -> Bool {
+        guard let expected = expected?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !expected.isEmpty else {
+            return true
+        }
+        return sha256Hex(of: data) == expected
+    }
+
+    // MARK: - Network Check & Streaming Atomic Installation
 
     public func checkForUpdates(silent: Bool = false) {
+        guard let feedURL = configuredFeedURL else {
+            if !silent {
+                state = .failed(Self.tr(
+                    "Canal de mise à jour non configuré (SimpleUpdateURL manquant).",
+                    "Update feed not configured (missing SimpleUpdateURL)."
+                ))
+            }
+            return
+        }
         if !silent {
             state = .checking
         }
-        let feedURL = configuredFeedURL
         let bundleID = self.bundleID
         let appName = self.appName
         let currentVersion = self.currentVersion
         let currentBuild = self.currentBuild
+        let authToken = self.configuredAuthToken
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: defaultsPrefix + "lastUpdateCheckTimestamp")
 
         Task.detached(priority: .utility) {
             do {
-                var request = URLRequest(url: feedURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8.0)
-                request.setValue("application/vnd.github+json, application/json", forHTTPHeaderField: "Accept")
-                request.setValue("\(appName)/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+                let request = Self.makeRequest(
+                    for: feedURL,
+                    appName: appName,
+                    currentVersion: currentVersion,
+                    authToken: authToken,
+                    acceptJSON: true,
+                    timeoutInterval: 10.0
+                )
 
                 let (data, response) = try await URLSession.shared.data(for: request)
-                if let http = response as? HTTPURLResponse, http.statusCode == 404 {
-                    await MainActor.run {
-                        if !silent {
-                            self.state = .upToDate(currentVersion)
+                if let http = response as? HTTPURLResponse {
+                    if http.statusCode == 404 {
+                        await MainActor.run {
+                            if !silent {
+                                self.state = .upToDate(currentVersion)
+                            }
                         }
+                        return
                     }
-                    return
+                    guard (200...299).contains(http.statusCode) else {
+                        throw NSError(domain: "SimpleUpdater", code: http.statusCode, userInfo: [
+                            NSLocalizedDescriptionKey: Self.tr(
+                                "Erreur serveur HTTP \(http.statusCode).",
+                                "Server returned HTTP \(http.statusCode)."
+                            )
+                        ])
+                    }
                 }
                 let release = try Self.parseRelease(from: data, bundleID: bundleID, appName: appName)
                 let newer = Self.isNewer(
@@ -311,18 +437,39 @@ public final class SimpleUpdater {
     }
 
     public func downloadAndInstall(_ release: ReleaseInfo) {
-        state = .downloading(0.1)
+        state = .downloading(0.02)
         let appName = self.appName
+        let currentVersion = self.currentVersion
+        let authToken = self.configuredAuthToken
+
         Task.detached(priority: .userInitiated) {
             do {
-                let (zipData, _) = try await URLSession.shared.data(from: release.downloadURL)
-                await MainActor.run { self.state = .downloading(0.75) }
+                let tempRoot = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("SimpleUpdater-\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+                let zipFile = tempRoot.appendingPathComponent("\(appName).zip")
+                let extractDir = tempRoot.appendingPathComponent("extracted", isDirectory: true)
+
+                let request = Self.makeRequest(
+                    for: release.downloadURL,
+                    appName: appName,
+                    currentVersion: currentVersion,
+                    authToken: authToken,
+                    acceptJSON: false,
+                    timeoutInterval: 300.0
+                )
+
+                try await Self.downloadFile(request: request, destination: zipFile) { fraction in
+                    Task { @MainActor in
+                        self.state = .downloading(max(0.02, min(0.98, fraction)))
+                    }
+                }
 
                 if let expectedSHA = release.sha256?.lowercased(), !expectedSHA.isEmpty {
-                    let actualSHA = Self.sha256Hex(of: zipData)
+                    let actualSHA = try Self.sha256Hex(ofFileAt: zipFile)
                     guard actualSHA == expectedSHA else {
                         throw NSError(domain: "SimpleUpdater", code: 10, userInfo: [
-                            NSLocalizedDescriptionKey: L(
+                            NSLocalizedDescriptionKey: Self.tr(
                                 "Empreinte SHA-256 invalide (attendu \(expectedSHA.prefix(10))…, reçu \(actualSHA.prefix(10))…).",
                                 "SHA-256 checksum mismatch (expected \(expectedSHA.prefix(10))…, got \(actualSHA.prefix(10))…)."
                             )
@@ -332,18 +479,11 @@ public final class SimpleUpdater {
 
                 await MainActor.run { self.state = .installing }
 
-                let tempRoot = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("SimpleUpdater-\(UUID().uuidString)", isDirectory: true)
-                try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
-                let zipFile = tempRoot.appendingPathComponent("\(appName).zip")
-                let extractDir = tempRoot.appendingPathComponent("extracted", isDirectory: true)
-                try zipData.write(to: zipFile, options: .atomic)
-
                 try Self.runProcess("/usr/bin/ditto", arguments: ["-x", "-k", zipFile.path, extractDir.path])
 
                 guard let newAppURL = Self.findAppBundle(in: extractDir, preferredName: "\(appName).app") else {
                     throw NSError(domain: "SimpleUpdater", code: 11, userInfo: [
-                        NSLocalizedDescriptionKey: L("Aucun bundle .app trouvé dans l'archive.", "No .app bundle found in archive.")
+                        NSLocalizedDescriptionKey: Self.tr("Aucun bundle .app trouvé dans l'archive.", "No .app bundle found in archive.")
                     ])
                 }
 
@@ -360,6 +500,26 @@ public final class SimpleUpdater {
                     self.state = .failed(error.localizedDescription)
                 }
             }
+        }
+    }
+
+    private nonisolated static func downloadFile(
+        request: URLRequest,
+        destination: URL,
+        onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let delegate = StreamingDownloadDelegate(
+                destination: destination,
+                onProgress: onProgress,
+                completion: { result in
+                    continuation.resume(with: result)
+                }
+            )
+            let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+            delegate.session = session
+            let task = session.downloadTask(with: request)
+            task.resume()
         }
     }
 
@@ -395,7 +555,7 @@ public final class SimpleUpdater {
             let newTeam = teamIdentifier(of: appURL)
             guard newTeam == currentTeam else {
                 throw NSError(domain: "SimpleUpdater", code: 12, userInfo: [
-                    NSLocalizedDescriptionKey: L(
+                    NSLocalizedDescriptionKey: tr(
                         "Certificat développeur différent (\(newTeam ?? "inconnu") ≠ \(currentTeam)).",
                         "Developer certificate mismatch (\(newTeam ?? "unknown") ≠ \(currentTeam))."
                     )
@@ -434,29 +594,134 @@ public final class SimpleUpdater {
             let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
             throw NSError(domain: "SimpleUpdater", code: Int(proc.terminationStatus), userInfo: [
                 NSLocalizedDescriptionKey: errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    ? L("Échec de la commande \(path)", "Command \(path) failed")
+                    ? tr("Échec de la commande \(path)", "Command \(path) failed")
                     : errText.trimmingCharacters(in: .whitespacesAndNewlines)
             ])
         }
     }
 
-    private nonisolated static func launchSwapAndRestartScript(newAppURL: URL, destURL: URL) throws {
-        let pid = ProcessInfo.processInfo.processIdentifier
-        let script = """
-        while kill -0 \(pid) 2>/dev/null; do sleep 0.1; done
-        rm -rf "\(destURL.path).new"
-        /usr/bin/ditto "\(newAppURL.path)" "\(destURL.path).new"
-        rm -rf "\(destURL.path)"
-        mv "\(destURL.path).new" "\(destURL.path)"
-        /usr/bin/xattr -dr com.apple.quarantine "\(destURL.path)" 2>/dev/null || true
-        /usr/bin/open "\(destURL.path)"
-        rm -rf "\(newAppURL.deletingLastPathComponent().deletingLastPathComponent().path)"
+    public nonisolated static func makeSwapScript() -> String {
         """
+        set -eu
+        i=0
+        while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 50 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+        STAGED="${DEST}.new"
+        BACKUP="${DEST}.bak"
+        rm -rf "$STAGED" "$BACKUP"
+        /usr/bin/ditto "$NEW_APP" "$STAGED"
+        /usr/bin/xattr -dr com.apple.quarantine "$STAGED" 2>/dev/null || true
+        if [ -e "$DEST" ]; then
+            mv "$DEST" "$BACKUP"
+        fi
+        if mv "$STAGED" "$DEST"; then
+            rm -rf "$BACKUP" 2>/dev/null || true
+        else
+            if [ -e "$BACKUP" ]; then mv "$BACKUP" "$DEST" 2>/dev/null || true; fi
+            rm -rf "$STAGED" "$TEMP_ROOT" 2>/dev/null || true
+            exit 1
+        fi
+        /usr/bin/open "$DEST"
+        rm -rf "$TEMP_ROOT" 2>/dev/null || true
+        """
+    }
+
+    private nonisolated static func launchSwapAndRestartScript(newAppURL: URL, destURL: URL) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-        proc.arguments = ["-c", script]
-        proc.standardOutput = nil
-        proc.standardError = nil
+        proc.arguments = ["-c", makeSwapScript()]
+        var env = ProcessInfo.processInfo.environment
+        env["PID"] = "\(ProcessInfo.processInfo.processIdentifier)"
+        env["NEW_APP"] = newAppURL.path
+        env["DEST"] = destURL.path
+        env["TEMP_ROOT"] = newAppURL.deletingLastPathComponent().deletingLastPathComponent().path
+        proc.environment = env
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         try proc.run()
+    }
+}
+
+private final class StreamingDownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let destination: URL
+    private let onProgress: @Sendable (Double) -> Void
+    private var completion: ((Result<Void, Error>) -> Void)?
+    private let lock = NSLock()
+    private var lastReportedFraction: Double = -1
+    var session: URLSession?
+
+    init(
+        destination: URL,
+        onProgress: @escaping @Sendable (Double) -> Void,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        self.destination = destination
+        self.onProgress = onProgress
+        self.completion = completion
+    }
+
+    private func finish(_ result: Result<Void, Error>) {
+        lock.lock()
+        let cb = completion
+        completion = nil
+        let sess = session
+        session = nil
+        lock.unlock()
+        sess?.finishTasksAndInvalidate()
+        cb?(result)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        guard totalBytesExpectedToWrite > 0 else { return }
+        let fraction = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        lock.lock()
+        let delta = fraction - lastReportedFraction
+        let shouldReport = delta >= 0.01 || fraction >= 0.99
+        if shouldReport { lastReportedFraction = fraction }
+        lock.unlock()
+        if shouldReport {
+            onProgress(fraction)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didFinishDownloadingTo location: URL
+    ) {
+        if let http = downloadTask.response as? HTTPURLResponse,
+           !(200...299).contains(http.statusCode) {
+            finish(.failure(NSError(domain: "SimpleUpdater", code: http.statusCode, userInfo: [
+                NSLocalizedDescriptionKey: SimpleUpdater.tr(
+                    "Échec du téléchargement (HTTP \(http.statusCode)).",
+                    "Download failed (HTTP \(http.statusCode))."
+                )
+            ])))
+            return
+        }
+        do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: destination.path) {
+                try fm.removeItem(at: destination)
+            }
+            try fm.moveItem(at: location, to: destination)
+            finish(.success(()))
+        } catch {
+            finish(.failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(.failure(error))
+        }
     }
 }

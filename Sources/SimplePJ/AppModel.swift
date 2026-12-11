@@ -151,8 +151,14 @@ final class AppModel {
     /// Returns `true` if the event was consumed.
     func handleKeyDown(_ event: NSEvent) -> Bool {
         guard !hasModalSheetOpen else { return false }
+        if let mainWin = NSApp.mainWindow, event.window !== mainWin {
+            return false
+        }
+        if event.window?.attachedSheet != nil {
+            return false
+        }
         // Do not intercept arrow keys when the user is typing in any text field
-        if let responder = NSApp.keyWindow?.firstResponder, responder is NSText {
+        if let responder = event.window?.firstResponder ?? NSApp.keyWindow?.firstResponder, responder is NSText {
             return false
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -194,6 +200,13 @@ final class AppModel {
         } else {
             fleet.setPower(on: on, on: list)
         }
+    }
+
+    /// Closes optical shutters (blackout) on the pending power-off confirmation targets and dismisses the sheet.
+    func closeShutterInsteadOfPowerOff() {
+        guard let req = powerConfirm else { return }
+        powerConfirm = nil
+        fleet.setShutter(closed: true, on: req.targets)
     }
 
     // MARK: - Selection & Clipboard
@@ -326,6 +339,7 @@ final class AppModel {
                     fleet.selection = [first.id]
                 }
                 fleet.saveFleet()
+                fleet.syncPollTimer()
                 fleet.refreshAll(includeIdentity: true)
                 flash(L("Parc « \(url.deletingPathExtension().lastPathComponent) » chargé (\(Format.count(doc.projectors.count, "projecteur")))", "Fleet \"\(url.deletingPathExtension().lastPathComponent)\" loaded (\(doc.projectors.count) projector\(doc.projectors.count > 1 ? "s" : ""))"))
             } else {

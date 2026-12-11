@@ -306,4 +306,91 @@ struct SimplePJCoreTests {
         #expect(panaShiftRes.ok)
         #expect(panaShiftRes.exchange.tx.contains("PANA 00VXX:LNSI3=+00010"))
     }
+
+    @Test("PJLinkClient does not optimistically overwrite state or clear lastError on protocol error replies")
+    func executeBatchRespectsErrorReplies() throws {
+        let server = PJLinkSimulatedServer(
+            config: .init(
+                name: "VP-CL1",
+                manufacturer: "Panasonic",
+                modelName: "PT-RZ990",
+                pjlinkClass: 1,
+                initialPower: .on,
+                initialShutter: .open,
+                initialInput: "31",
+                transitionDuration: 0
+            )
+        )
+        let port = try server.start()
+        defer { server.stop() }
+
+        let pj = Projector(ip: "127.0.0.1", port: port, currentInput: "31")
+        // Input "99" is invalid (ERR2); Class 1 projector rejects FREZ (ERR1)
+        let res = try PJLinkClient.executeBatch([.inputSelect("99"), .freeze(true)], on: pj)
+        #expect(res.updatedProjector.currentInput == "31")
+        #expect(res.updatedProjector.freeze == false)
+        #expect(res.updatedProjector.lastError != nil)
+    }
+
+    @Test("Independent AVMT video and audio mute preserve the other channel")
+    func independentVideoAndAudioMute() throws {
+        let server = PJLinkSimulatedServer(
+            config: .init(
+                name: "VP-AVMT",
+                initialPower: .on,
+                initialShutter: .videoAndAudioMuted,
+                transitionDuration: 0
+            )
+        )
+        let port = try server.start()
+        defer { server.stop() }
+
+        var pj = Projector(ip: "127.0.0.1", port: port, shutter: .videoAndAudioMuted)
+        // Unmuting video only (AVMT 10) must leave audio muted
+        pj = try PJLinkClient.execute(.shutterVideoMute(false), on: pj).updatedProjector
+        #expect(pj.shutter == .audioMuted)
+        pj = PJLinkClient.poll(pj, includeIdentity: false, includeClass2: false).updatedProjector
+        #expect(pj.shutter == .audioMuted)
+
+        // Muting video again (AVMT 11) while audio is muted -> videoAndAudioMuted
+        pj = try PJLinkClient.execute(.shutterVideoMute(true), on: pj).updatedProjector
+        #expect(pj.shutter == .videoAndAudioMuted)
+
+        // Unmuting audio only (AVMT 20) while video is muted -> videoMuted
+        pj = try PJLinkClient.execute(.shutterAudioMute(false), on: pj).updatedProjector
+        #expect(pj.shutter == .videoMuted)
+        pj = PJLinkClient.poll(pj, includeIdentity: false, includeClass2: false).updatedProjector
+        #expect(pj.shutter == .videoMuted)
+    }
+
+    @Test("IRES=0 clears inputResolution to nil instead of storing hardcoded French text")
+    func iresNoSignalClearsResolution() {
+        var pj = Projector(ip: "2.0.0.51", inputResolution: "1920x1080")
+        pj.apply(reply: PJLinkReply(pjlinkClass: 2, command: "IRES", value: "0"))
+        #expect(pj.inputResolution == nil)
+    }
+
+    @Test("OSCCodec rejects NaN/Inf bool coercion and truncated NUL-less strings")
+    func oscValueRejectsNonFiniteFloatAndTruncatedString() {
+        #expect(OSCCodec.Value.float(.nan).boolValue == nil)
+        #expect(OSCCodec.Value.float(.infinity).boolValue == nil)
+        #expect(OSCCodec.Value.float(-.infinity).boolValue == nil)
+        #expect(OSCCodec.Value.float(1.0).boolValue == true)
+        #expect(OSCCodec.Value.float(0.0).boolValue == false)
+        #expect(OSCCodec.decode(Data("/truncated".utf8)).isEmpty)
+    }
+
+    @Test("SimpleUpdater compares SemVer pre-release versions properly and builds atomic rollback swap script")
+    func simpleUpdaterPreReleaseSemVer() {
+        #expect(SimpleUpdater.isNewer(candidateVersion: "1.2.0", thanVersion: "1.2.0-beta.1"))
+        #expect(!SimpleUpdater.isNewer(candidateVersion: "1.2.0-beta.1", thanVersion: "1.2.0"))
+        #expect(SimpleUpdater.isNewer(candidateVersion: "1.2.0-beta.2", thanVersion: "1.2.0-beta.1"))
+
+        let script = SimpleUpdater.makeSwapScript()
+        #expect(script.contains("set -eu"))
+        #expect(script.contains("kill -0 \"$PID\""))
+        #expect(script.contains("STAGED=\"${DEST}.new\""))
+        #expect(script.contains("BACKUP=\"${DEST}.bak\""))
+        #expect(script.contains("mv \"$BACKUP\" \"$DEST\""))
+    }
 }

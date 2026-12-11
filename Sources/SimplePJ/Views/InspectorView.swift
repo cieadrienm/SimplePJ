@@ -171,19 +171,21 @@ struct InspectorView: View {
 
     private func shutterAndPowerSection(_ pj: Projector, online: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(L("Volet (Obturateur) & Alimentation", "Shutter & Power")) {
+            SectionHeader(L("Volet & Alimentation", "Shutter & Power")) {
                 Text(pj.shutter.label)
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(pj.isShutterClosed ? Theme.accent.swiftUI : Theme.alive.swiftUI)
+                    .lineLimit(1)
             }
 
             // Big Shutter Open / Close pair
             HStack(spacing: 6) {
                 TextButton(
-                    title: L("NOIR · Fermer (31)", "BLACKOUT · Close (31)"),
+                    title: L("NOIR · Fermer (31)", "BLACKOUT (31)"),
                     symbol: "eye.slash.fill",
                     prominent: pj.isShutterClosed,
                     tint: Theme.accent.swiftUI,
+                    compact: true,
                     disabled: !online
                 ) {
                     model.fleet.setShutter(closed: true, on: [pj])
@@ -193,6 +195,7 @@ struct InspectorView: View {
                     symbol: "sun.max.fill",
                     prominent: online && !pj.isShutterClosed,
                     tint: Theme.alive.swiftUI,
+                    compact: true,
                     disabled: !online
                 ) {
                     model.fleet.setShutter(closed: false, on: [pj])
@@ -200,7 +203,7 @@ struct InspectorView: View {
             }
 
             // Granular Video / Audio / Freeze controls
-            HStack(spacing: 6) {
+            HStack(spacing: 5) {
                 TextButton(
                     title: pj.shutter.isVideoMuted ? L("Vidéo coupée", "Video Muted") : L("Vidéo seule", "Video Mute"),
                     symbol: "video.slash.fill",
@@ -219,7 +222,7 @@ struct InspectorView: View {
                 }
                 if pj.pjlinkClass >= 2 {
                     TextButton(
-                        title: pj.freeze ? L("Gel actif", "Frozen") : L("Gel (Freeze)", "Freeze"),
+                        title: pj.freeze ? L("Gel actif", "Frozen") : L("Gel", "Freeze"),
                         symbol: "snowflake",
                         prominent: pj.freeze,
                         tint: Theme.tcp.swiftUI,
@@ -244,7 +247,7 @@ struct InspectorView: View {
                     model.requestPower(on: true, targets: [pj])
                 }
                 TextButton(
-                    title: L("Mettre en veille (POWR 0)", "Standby (POWR 0)"),
+                    title: L("Veille (POWR 0)", "Standby (POWR 0)"),
                     symbol: "moon.zzz.fill",
                     prominent: pj.power == .standby,
                     tint: Theme.standby.swiftUI,
@@ -257,26 +260,18 @@ struct InspectorView: View {
         }
     }
 
-    // MARK: - Optoma ProScene (ZU920ST) & Epson Pro L (EB-L1755U + ELPLU03/03S) Test Pattern & Motorized Optics
+    // MARK: - Panasonic / Epson / Optoma Test Pattern & Motorized Optics
 
     private func optomaOpticsAndGridSection(_ pj: Projector, online: Bool) -> some View {
         let isExpanded = pj.supportsExtendedOptics || forceShowOptomaPanel || pj.activeTestPattern != .off
-        let headerTitle: String = {
-            if pj.isPanasonic {
-                return L("Optique & Mire (Panasonic PT-RZ / PT-RQ)", "Optics & Test Pattern (Panasonic PT-RZ / PT-RQ)")
-            } else if pj.isEpson {
-                return L("Optique & Mire (Epson EB-L / ELPLU03)", "Optics & Test Pattern (Epson EB-L / ELPLU03)")
-            } else {
-                return L("Optique & Mire (Optoma ProScene)", "Optics & Test Pattern (Optoma)")
-            }
-        }()
+        let headerTitle = L("Optique & Mire", "Optics & Grid")
         return VStack(alignment: .leading, spacing: 9) {
             SectionHeader(headerTitle) {
                 HStack(spacing: 5) {
                     if pj.isPanasonic {
                         Chip(text: "NTCONTROL :1024", tint: Theme.alive.swiftUI)
                     } else if pj.isEpson {
-                        Chip(text: "ESC/VP.net · ELPLU03", tint: Theme.tcp.swiftUI)
+                        Chip(text: "ESC/VP.net :3629", tint: Theme.tcp.swiftUI)
                     } else if pj.isOptoma {
                         Chip(text: "ZU PROSCENE", tint: Theme.accent.swiftUI)
                     }
@@ -286,6 +281,7 @@ struct InspectorView: View {
                         Text(isExpanded ? L("Masquer", "Hide") : L("Afficher ▾", "Show ▾"))
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(Theme.textDim.swiftUI)
+                            .fixedSize()
                     }
                     .buttonStyle(.plain)
                 }
@@ -406,19 +402,19 @@ struct InspectorView: View {
                         }
                     }
 
-                    HStack(alignment: .center, spacing: 10) {
+                    HStack(alignment: .center, spacing: 8) {
                         // Directional D-Pad for Lens Shift H/V
                         VStack(spacing: 3) {
-                            VStack(spacing: 4) {
+                            VStack(spacing: 3) {
                                 lensPadButton(symbol: "chevron.up", action: .shiftUp, pj: pj)
-                                HStack(spacing: 4) {
+                                HStack(spacing: 3) {
                                     lensPadButton(symbol: "chevron.left", action: .shiftLeft, pj: pj)
                                     lensPadButton(symbol: "scope", action: .lensCenter, pj: pj, tint: Theme.tcp.swiftUI)
                                     lensPadButton(symbol: "chevron.right", action: .shiftRight, pj: pj)
                                 }
                                 lensPadButton(symbol: "chevron.down", action: .shiftDown, pj: pj)
                             }
-                            .padding(6)
+                            .padding(5)
                             .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.22)))
 
                             Text(L("↑↓←→ Clavier (⇧×3)", "↑↓←→ Keys (⇧×3)"))
@@ -432,7 +428,7 @@ struct InspectorView: View {
                                 Text("Focus")
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(Theme.textDim.swiftUI)
-                                    .frame(width: 44, alignment: .leading)
+                                    .frame(width: 40, alignment: .leading)
                                 TextButton(title: "−", symbol: "minus.magnifyingglass", compact: true) {
                                     model.fleet.triggerLens(.focusMinus, steps: model.lensStepMultiplier, on: [pj])
                                 }
@@ -444,7 +440,7 @@ struct InspectorView: View {
                                 Text("Zoom")
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(Theme.textDim.swiftUI)
-                                    .frame(width: 44, alignment: .leading)
+                                    .frame(width: 40, alignment: .leading)
                                 TextButton(title: "−", symbol: "arrow.down.right.and.arrow.up.left", compact: true) {
                                     model.fleet.triggerLens(.zoomMinus, steps: model.lensStepMultiplier, on: [pj])
                                 }
@@ -454,10 +450,10 @@ struct InspectorView: View {
                             }
                             if pj.isEpson {
                                 HStack(spacing: 5) {
-                                    Text(L("Distors.", "Distort."))
+                                    Text(L("Dist.", "Dist."))
                                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                         .foregroundStyle(Theme.textDim.swiftUI)
-                                        .frame(width: 44, alignment: .leading)
+                                        .frame(width: 40, alignment: .leading)
                                     TextButton(title: "−", symbol: "trapezoid.and.line.horizontal", compact: true) {
                                         model.fleet.triggerLens(.distortionMinus, steps: model.lensStepMultiplier, on: [pj])
                                     }
@@ -468,12 +464,13 @@ struct InspectorView: View {
                             }
                             HStack(spacing: 5) {
                                 TextButton(
-                                    title: L("Déverr. optique", "Unlock Lens"),
+                                    title: L("Déverr.", "Unlock"),
                                     symbol: "lock.open.fill",
                                     compact: true
                                 ) {
                                     model.fleet.triggerLens(.lensUnlock, steps: 1, on: [pj])
                                 }
+                                .help(L("Déverrouiller l'optique motorisée", "Unlock motorized lens"))
                                 TextButton(
                                     title: L("Verr.", "Lock"),
                                     symbol: "lock.fill",
@@ -481,6 +478,7 @@ struct InspectorView: View {
                                 ) {
                                     model.fleet.triggerLens(.lensLock, steps: 1, on: [pj])
                                 }
+                                .help(L("Verrouiller l'optique motorisée", "Lock motorized lens"))
                             }
                         }
                     }
@@ -790,27 +788,29 @@ struct InspectorView: View {
 
                 // 1. Grouped Shutter, Mute, Freeze & Power
                 VStack(alignment: .leading, spacing: 8) {
-                    SectionHeader(L("Action groupée — Volet & Alimentation", "Group Action — Shutter & Power"))
+                    SectionHeader(L("Action groupée — Volet & Alim.", "Group Action — Shutter & Power"))
                     HStack(spacing: 6) {
                         TextButton(
-                            title: L("NOIR · Fermer (\(selected.count))", "BLACKOUT · Close (\(selected.count))"),
+                            title: L("NOIR · Fermer (\(selected.count))", "BLACKOUT (\(selected.count))"),
                             symbol: "eye.slash.fill",
                             prominent: allClosed,
-                            tint: Theme.accent.swiftUI
+                            tint: Theme.accent.swiftUI,
+                            compact: true
                         ) {
                             model.fleet.setShutter(closed: true, on: selected)
                         }
                         TextButton(
-                            title: L("Ouvrir volets (\(selected.count))", "Open Shutters (\(selected.count))"),
+                            title: L("Ouvrir (\(selected.count))", "Open (\(selected.count))"),
                             symbol: "sun.max.fill",
                             prominent: anyProjecting && !allClosed,
-                            tint: Theme.alive.swiftUI
+                            tint: Theme.alive.swiftUI,
+                            compact: true
                         ) {
                             model.fleet.setShutter(closed: false, on: selected)
                         }
                     }
 
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         TextButton(
                             title: allVideoMuted ? L("Vidéo coupée", "Video Muted") : L("Vidéo seule", "Video Mute"),
                             symbol: "video.slash.fill",
@@ -826,7 +826,7 @@ struct InspectorView: View {
                             model.fleet.setAudioMute(!allAudioMuted, on: selected)
                         }
                         TextButton(
-                            title: anyFrozen ? L("Dégeler", "Unfreeze") : L("Gel (Freeze)", "Freeze"),
+                            title: anyFrozen ? L("Dégeler", "Unfreeze") : L("Gel", "Freeze"),
                             symbol: "snowflake",
                             prominent: anyFrozen,
                             tint: Theme.tcp.swiftUI,
@@ -846,7 +846,7 @@ struct InspectorView: View {
                             model.requestPower(on: true, targets: selected)
                         }
                         TextButton(
-                            title: L("Mettre en veille (POWR 0)…", "Standby (POWR 0)…"),
+                            title: L("Veille (POWR 0)…", "Standby (POWR 0)…"),
                             symbol: "moon.zzz.fill",
                             tint: Theme.standby.swiftUI,
                             compact: true
@@ -1019,18 +1019,18 @@ struct InspectorView: View {
                     }
                 }
 
-                HStack(alignment: .center, spacing: 10) {
+                HStack(alignment: .center, spacing: 8) {
                     VStack(spacing: 3) {
-                        VStack(spacing: 4) {
+                        VStack(spacing: 3) {
                             multiLensPadButton(symbol: "chevron.up", action: .shiftUp, targets: selected)
-                            HStack(spacing: 4) {
+                            HStack(spacing: 3) {
                                 multiLensPadButton(symbol: "chevron.left", action: .shiftLeft, targets: selected)
                                 multiLensPadButton(symbol: "scope", action: .lensCenter, targets: selected, tint: Theme.tcp.swiftUI)
                                 multiLensPadButton(symbol: "chevron.right", action: .shiftRight, targets: selected)
                             }
                             multiLensPadButton(symbol: "chevron.down", action: .shiftDown, targets: selected)
                         }
-                        .padding(6)
+                        .padding(5)
                         .background(RoundedRectangle(cornerRadius: 7).fill(Color.black.opacity(0.22)))
 
                         Text(L("↑↓←→ Clavier (⇧×3)", "↑↓←→ Keys (⇧×3)"))
@@ -1043,7 +1043,7 @@ struct InspectorView: View {
                             Text("Focus")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Theme.textDim.swiftUI)
-                                .frame(width: 44, alignment: .leading)
+                                .frame(width: 40, alignment: .leading)
                             TextButton(title: "−", symbol: "minus.magnifyingglass", compact: true) {
                                 model.fleet.triggerLens(.focusMinus, steps: model.lensStepMultiplier, on: selected)
                             }
@@ -1055,7 +1055,7 @@ struct InspectorView: View {
                             Text("Zoom")
                                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Theme.textDim.swiftUI)
-                                .frame(width: 44, alignment: .leading)
+                                .frame(width: 40, alignment: .leading)
                             TextButton(title: "−", symbol: "arrow.down.right.and.arrow.up.left", compact: true) {
                                 model.fleet.triggerLens(.zoomMinus, steps: model.lensStepMultiplier, on: selected)
                             }
@@ -1065,10 +1065,10 @@ struct InspectorView: View {
                         }
                         if selected.contains(where: \.isEpson) {
                             HStack(spacing: 5) {
-                                Text(L("Distors.", "Distort."))
+                                Text(L("Dist.", "Dist."))
                                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(Theme.textDim.swiftUI)
-                                    .frame(width: 44, alignment: .leading)
+                                    .frame(width: 40, alignment: .leading)
                                 TextButton(title: "−", symbol: "trapezoid.and.line.horizontal", compact: true) {
                                     model.fleet.triggerLens(.distortionMinus, steps: model.lensStepMultiplier, on: selected)
                                 }
@@ -1078,12 +1078,14 @@ struct InspectorView: View {
                             }
                         }
                         HStack(spacing: 5) {
-                            TextButton(title: L("Déverr. optique", "Unlock Lens"), symbol: "lock.open.fill", compact: true) {
+                            TextButton(title: L("Déverr.", "Unlock"), symbol: "lock.open.fill", compact: true) {
                                 model.fleet.triggerLens(.lensUnlock, steps: 1, on: selected)
                             }
+                            .help(L("Déverrouiller les optiques motorisées", "Unlock motorized lenses"))
                             TextButton(title: L("Verr.", "Lock"), symbol: "lock.fill", compact: true) {
                                 model.fleet.triggerLens(.lensLock, steps: 1, on: selected)
                             }
+                            .help(L("Verrouiller les optiques motorisées", "Lock motorized lenses"))
                         }
                     }
                 }
@@ -1171,10 +1173,10 @@ struct InspectorView: View {
             Image(systemName: "videoprojector")
                 .font(.system(size: 28))
                 .foregroundStyle(Theme.textFaint.swiftUI)
-            Text(L("Sélectionnez un vidéoprojecteur", "Select a Projector"))
+            Text(L("Sélectionner un vidéoprojecteur", "Select a Projector"))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(Theme.textDim.swiftUI)
-            Text(L("Inspectez son état PJLink Classe 1 & 2, ses entrées, ses heures de lampe/filtre, son diagnostic thermique et envoyez des commandes directes.", "Inspect its PJLink Class 1 & 2 status, inputs, lamp/filter hours, thermal diagnostics, and send direct commands."))
+            Text(L("État PJLink Classe 1 & 2, entrées vidéo, heures de lampe/filtre, diagnostic thermique et commandes directes.", "PJLink Class 1 & 2 status, video inputs, lamp/filter hours, thermal diagnostics, and direct commands."))
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.textFaint.swiftUI)
                 .multilineTextAlignment(.center)

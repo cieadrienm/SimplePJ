@@ -17,7 +17,7 @@ public enum OSCCodec {
             switch self {
             case .bool(let b): return b
             case .int(let i): return i != 0
-            case .float(let f): return f != 0
+            case .float(let f): return f.isFinite ? (f != 0) : nil
             case .string(let s):
                 switch s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
                 case "1", "true", "on", "close", "closed", "ferme", "fermé", "noir": return true
@@ -30,7 +30,7 @@ public enum OSCCodec {
         public var stringValue: String {
             switch self {
             case .int(let i): return "\(i)"
-            case .float(let f): return "\(f)"
+            case .float(let f): return f.isFinite ? "\(f)" : "0.0"
             case .string(let s): return s
             case .bool(let b): return b ? "1" : "0"
             }
@@ -66,7 +66,8 @@ public enum OSCCodec {
                 var be = v.bigEndian
                 withUnsafeBytes(of: &be) { data.append(contentsOf: $0) }
             case .float(let v):
-                var be = v.bitPattern.bigEndian
+                let safe = v.isFinite ? v : 0
+                var be = safe.bitPattern.bigEndian
                 withUnsafeBytes(of: &be) { data.append(contentsOf: $0) }
             case .string(let s):
                 appendPaddedString(s, to: &data)
@@ -78,18 +79,23 @@ public enum OSCCodec {
     }
 
     public static func decode(_ data: Data) -> [Message] {
-        let bytes = Array(data)
-        guard !bytes.isEmpty else { return [] }
-        if bytes.count >= 16, String(decoding: bytes[0..<7], as: UTF8.self) == "#bundle" {
+        decode(Array(data), depth: 0)
+    }
+
+    private static func decode(_ bytes: [UInt8], depth: Int) -> [Message] {
+        guard !bytes.isEmpty, depth < 16 else { return [] }
+        if bytes.count >= 16,
+           bytes[7] == 0,
+           String(decoding: bytes[0..<7], as: UTF8.self) == "#bundle" {
             var offset = 16
             var out: [Message] = []
             while offset + 4 <= bytes.count {
-                let size = Int(readUInt32(bytes, at: offset))
+                let rawSize = Int(Int32(bitPattern: readUInt32(bytes, at: offset)))
                 offset += 4
-                guard size > 0, offset + size <= bytes.count else { break }
-                let slice = Data(bytes[offset..<(offset + size)])
-                out.append(contentsOf: decode(slice))
-                offset += size
+                guard rawSize > 0, offset <= bytes.count - rawSize else { break }
+                let slice = Array(bytes[offset..<(offset + rawSize)])
+                out.append(contentsOf: decode(slice, depth: depth + 1))
+                offset += rawSize
             }
             return out
         }
@@ -103,28 +109,37 @@ public enum OSCCodec {
         }
 
         var args: [Value] = []
-        for ch in tags.dropFirst() {
+        tagLoop: for ch in tags.dropFirst() {
             switch ch {
             case "i":
-                guard idx + 4 <= bytes.count else { break }
+                guard idx + 4 <= bytes.count else { break tagLoop }
                 let raw = Int32(bitPattern: readUInt32(bytes, at: idx))
                 idx += 4
                 args.append(.int(raw))
             case "f":
-                guard idx + 4 <= bytes.count else { break }
+                guard idx + 4 <= bytes.count else { break tagLoop }
                 let bits = readUInt32(bytes, at: idx)
                 idx += 4
                 args.append(.float(Float32(bitPattern: bits)))
-            case "s":
-                if let s = readPaddedString(bytes, index: &idx) {
-                    args.append(.string(s))
-                }
+            case "d":
+                guard idx + 8 <= bytes.count else { break tagLoop }
+                let hi = UInt64(readUInt32(bytes, at: idx)) << 32
+                let lo = UInt64(readUInt32(bytes, at: idx + 4))
+                idx += 8
+                let dbl = Double(bitPattern: hi | lo)
+                let clamped = dbl.isFinite ? min(max(dbl, -Double(Float32.greatestFiniteMagnitude)), Double(Float32.greatestFiniteMagnitude)) : 0
+                args.append(.float(Float32(clamped)))
+            case "s", "S":
+                guard let s = readPaddedString(bytes, index: &idx) else { break tagLoop }
+                args.append(.string(s))
             case "T":
                 args.append(.bool(true))
             case "F":
                 args.append(.bool(false))
+            case "N", "I", "[", "]":
+                continue
             default:
-                break
+                break tagLoop
             }
         }
         return [Message(address: address, arguments: args)]
@@ -144,6 +159,7 @@ public enum OSCCodec {
         while end < bytes.count && bytes[end] != 0 {
             end += 1
         }
+        guard end < bytes.count else { return nil }
         let str = String(decoding: bytes[index..<end], as: UTF8.self)
         let total = end - index + 1
         let padded = (total + 3) & ~3
@@ -233,6 +249,7 @@ public final class OSCUDPServer: @unchecked Sendable {
         socketFD = -1
         lock.unlock()
         if fd >= 0 {
+            Darwin.shutdown(fd, SHUT_RDWR)
             Darwin.close(fd)
         }
     }

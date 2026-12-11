@@ -309,7 +309,7 @@ public struct Projector: Identifiable, Hashable, Codable, Sendable {
         case "SVER":
             firmwareVersion = val.isEmpty ? nil : val
         case "IRES":
-            inputResolution = (val == "0" || val == "-" || val.isEmpty) ? "Aucun signal" : val
+            inputResolution = (val == "0" || val == "-" || val.isEmpty) ? nil : val
         case "RRES":
             nativeResolution = (val == "0" || val == "-" || val.isEmpty) ? nil : val
         case "FILT":

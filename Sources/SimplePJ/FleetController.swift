@@ -158,7 +158,7 @@ final class FleetController {
             case .projecting:
                 guard pj.isProjectingLight else { return false }
             case .shutterClosed:
-                guard pj.isShutterClosed else { return false }
+                guard pj.connectionState == .online && pj.power == .on && pj.isShutterClosed else { return false }
             case .standby:
                 guard pj.power == .standby || pj.power.isTransitioning else { return false }
             case .alerts:
@@ -286,7 +286,7 @@ final class FleetController {
 
     var onlineCount: Int { projectors.filter { $0.connectionState == .online }.count }
     var projectingCount: Int { projectors.filter(\.isProjectingLight).count }
-    var shutterClosedCount: Int { projectors.filter { $0.connectionState == .online && $0.isShutterClosed }.count }
+    var shutterClosedCount: Int { projectors.filter { $0.connectionState == .online && $0.power == .on && $0.isShutterClosed }.count }
     var standbyCount: Int { projectors.filter { $0.power == .standby || $0.power.isTransitioning }.count }
     var alertCount: Int { projectors.filter { !$0.errors.isHealthy || $0.connectionState == .authRequired }.count }
 
@@ -374,6 +374,7 @@ final class FleetController {
         guard !list.isEmpty else { return }
         statusMessage = L("Mire : \(pattern.label)", "Test Pattern: \(pattern.label)") + " → \(Format.count(list.count, L("projecteur", "projector")))…"
         for target in list {
+            let previousPattern = target.testPattern
             if let idx = projectors.firstIndex(where: { $0.id == target.id }) {
                 projectors[idx].testPattern = pattern
             }
@@ -388,7 +389,11 @@ final class FleetController {
                     if res.ok {
                         self.statusMessage = L("Mire « \(pattern.label) » appliquée sur \(target.displayTitle) (\(res.transport))", "Pattern \"\(pattern.label)\" applied on \(target.displayTitle) (\(res.transport))")
                     } else {
-                        self.statusMessage = L("Échec mire sur \(target.displayTitle) — vérifiez ESC/VP.net :3629, Telnet :23 ou HTTP :80", "Pattern failed on \(target.displayTitle) — check ESC/VP.net :3629, Telnet :23 or HTTP :80")
+                        if let idx = self.projectors.firstIndex(where: { $0.id == target.id }),
+                           self.projectors[idx].testPattern == pattern {
+                            self.projectors[idx].testPattern = previousPattern
+                        }
+                        self.statusMessage = L("Échec mire sur \(target.displayTitle) — vérifier NTCONTROL :1024, ESC/VP.net :3629, Telnet :23 ou HTTP :80", "Pattern failed on \(target.displayTitle) — check NTCONTROL :1024, ESC/VP.net :3629, Telnet :23, or HTTP :80")
                     }
                     self.saveFleet()
                 }
@@ -414,7 +419,7 @@ final class FleetController {
                     if res.ok {
                         self.statusMessage = "\(action.label)\(suffix) → \(target.displayTitle) (\(res.transport))"
                     } else {
-                        self.statusMessage = L("Échec commande optique sur \(target.displayTitle) — vérifiez ESC/VP.net :3629, Telnet :23 ou HTTP :80", "Lens command failed on \(target.displayTitle) — check ESC/VP.net :3629, Telnet :23 or HTTP :80")
+                        self.statusMessage = L("Échec commande optique sur \(target.displayTitle) — vérifier NTCONTROL :1024, ESC/VP.net :3629, Telnet :23 ou HTTP :80", "Lens command failed on \(target.displayTitle) — check NTCONTROL :1024, ESC/VP.net :3629, Telnet :23, or HTTP :80")
                     }
                 }
             }
@@ -617,6 +622,7 @@ final class FleetController {
             if selection.isEmpty {
                 selection = [discovered.id]
             }
+            reschedulePollTimer()
         }
     }
 
@@ -632,6 +638,7 @@ final class FleetController {
             let pj = projectors[idx]
             selection = [pj.id]
             saveFleet()
+            reschedulePollTimer()
             refresh([pj], includeIdentity: true)
             return pj
         }
@@ -645,6 +652,7 @@ final class FleetController {
         projectors.append(pj)
         selection = [pj.id]
         saveFleet()
+        reschedulePollTimer()
         refresh([pj], includeIdentity: true)
         return pj
     }
@@ -656,6 +664,7 @@ final class FleetController {
             demoRig.stopAll()
             isDemoRigActive = false
         }
+        reschedulePollTimer()
         saveFleet()
     }
 
@@ -666,6 +675,7 @@ final class FleetController {
             projectors.removeAll(where: \.isSimulated)
             selection = Set(selection.filter { id in projectors.contains(where: { $0.id == id }) })
             statusMessage = L("Simulateur de plateau arrêté", "Simulated stage rig stopped")
+            reschedulePollTimer()
             saveFleet()
         } else {
             do {
@@ -676,6 +686,7 @@ final class FleetController {
                 if let first = simulated.first {
                     selection = [first.id]
                 }
+                reschedulePollTimer()
                 statusMessage = L("Plateau simulé actif : 4 vidéoprojecteurs PJLink Classe 2 sur 127.0.0.1", "Simulated stage rig active: 4 PJLink Class 2 projectors on 127.0.0.1")
             } catch {
                 lastError = error.localizedDescription
@@ -725,6 +736,7 @@ final class FleetController {
             selection = [first.id]
         }
         saveFleet()
+        reschedulePollTimer()
         refresh(addedOrUpdated, includeIdentity: true)
         statusMessage = L("\(Format.count(addedOrUpdated.count, "projecteur")) importé\(addedOrUpdated.count > 1 ? "s" : "") depuis \(sourceLabel)", "\(addedOrUpdated.count) projector\(addedOrUpdated.count > 1 ? "s" : "") imported from \(sourceLabel)")
         return addedOrUpdated.count
@@ -798,10 +810,19 @@ final class FleetController {
 
     // MARK: - Polling Timer
 
+    var isPollTimerActive: Bool {
+        pollTimer != nil
+    }
+
+    func syncPollTimer() {
+        reschedulePollTimer()
+    }
+
     private func reschedulePollTimer() {
         pollTimer?.invalidate()
         pollTimer = nil
-        guard pollInterval != .off else { return }
+        // G42: keep zero timers running when idle (no projectors or manual polling)
+        guard pollInterval != .off, !projectors.isEmpty else { return }
         let seconds = TimeInterval(pollInterval.rawValue)
         pollTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -1081,27 +1102,104 @@ final class FleetController {
                         Darwin.accept(fd, $0, &clen)
                     }
                 }
-                if cfd < 0 { break }
+                if cfd < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
                 var one: Int32 = 1
                 setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-                self?.handleHTTPConnection(cfd)
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    self?.handleHTTPConnection(cfd)
+                }
             }
         }
     }
 
     func stopHTTPServer() {
         if httpListenFD >= 0 {
+            Darwin.shutdown(httpListenFD, SHUT_RDWR)
             Darwin.close(httpListenFD)
             httpListenFD = -1
         }
     }
 
+    nonisolated private static func readHTTPRequest(fd: Int32, timeout: TimeInterval = 1.5, maxBytes: Int = 262_144) -> Data {
+        var data = Data()
+        var buf = [UInt8](repeating: 0, count: 8192)
+        let deadline = Date().addingTimeInterval(timeout)
+        let headerDelimiter = Data("\r\n\r\n".utf8)
+        var expectedTotal: Int? = nil
+
+        while data.count < maxBytes {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, Int32(max(20, Int(remaining * 1000))))
+            if ready < 0 && errno == EINTR { continue }
+            if ready <= 0 { break }
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+            if n <= 0 { break }
+            data.append(contentsOf: buf[0..<n])
+
+            if expectedTotal == nil, let sepRange = data.range(of: headerDelimiter) {
+                let headerEnd = sepRange.upperBound
+                let headerStr = String(decoding: data[..<sepRange.lowerBound], as: UTF8.self)
+                var contentLength = 0
+                for line in headerStr.split(whereSeparator: \.isNewline) {
+                    if line.lowercased().hasPrefix("content-length:") {
+                        let rawVal = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                        if let parsed = Int(rawVal), parsed >= 0 {
+                            contentLength = min(parsed, maxBytes)
+                        }
+                    }
+                }
+                expectedTotal = headerEnd + contentLength
+            }
+            if let total = expectedTotal, data.count >= total {
+                break
+            }
+        }
+        return data
+    }
+
+    nonisolated private static func httpReasonPhrase(for code: Int) -> String {
+        switch code {
+        case 200: return "OK"
+        case 400: return "Bad Request"
+        case 404: return "Not Found"
+        case 405: return "Method Not Allowed"
+        case 500: return "Internal Server Error"
+        default: return "Error"
+        }
+    }
+
+    nonisolated private static func sendAll(fd: Int32, data: Data) {
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        var tv = timeval(tv_sec: 3, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        data.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            var totalSent = 0
+            while totalSent < rawBuf.count {
+                let n = Darwin.send(fd, base.advanced(by: totalSent), rawBuf.count - totalSent, 0)
+                if n > 0 {
+                    totalSent += n
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
     nonisolated private func handleHTTPConnection(_ fd: Int32) {
         defer { Darwin.close(fd) }
-        var buf = [UInt8](repeating: 0, count: 16384)
-        let n = Darwin.recv(fd, &buf, buf.count, 0)
-        guard n > 0 else { return }
-        let requestText = String(decoding: buf[0..<n], as: UTF8.self)
+        let rawData = Self.readHTTPRequest(fd: fd)
+        guard !rawData.isEmpty else { return }
+        let requestText = String(decoding: rawData, as: UTF8.self)
         let firstLine = requestText.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let tokens = firstLine.split(separator: " ").map(String.init)
         guard tokens.count >= 2 else { return }
@@ -1145,12 +1243,11 @@ final class FleetController {
         let body = box.get()
         let code = statusBox.get()
         let ctype = contentTypeBox.get()
-        let header = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Not Found")\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+        let reason = Self.httpReasonPhrase(for: code)
+        let header = "HTTP/1.1 \(code) \(reason)\r\nContent-Type: \(ctype)\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
         var response = Data(header.utf8)
         response.append(body)
-        _ = response.withUnsafeBytes { ptr in
-            Darwin.send(fd, ptr.baseAddress!, response.count, 0)
-        }
+        Self.sendAll(fd: fd, data: response)
     }
 
     private func resolveHTTPTargets(_ target: String?) -> [Projector] {
@@ -1268,10 +1365,10 @@ final class FleetController {
             let targets = resolveHTTPTargets(args["target"] as? String)
             let closed = (args["closed"] as? Bool) ?? true
             let mode = ((args["mode"] as? String) ?? "all").lowercased()
-            if mode == "video", let first = targets.first {
-                setVideoMute(closed, on: first)
-            } else if mode == "audio", let first = targets.first {
-                setAudioMute(closed, on: first)
+            if mode == "video" {
+                setVideoMute(closed, on: targets)
+            } else if mode == "audio" {
+                setAudioMute(closed, on: targets)
             } else {
                 setShutter(closed: closed, on: targets)
             }
@@ -1352,8 +1449,8 @@ final class FleetController {
                 writeJSON(["ok": true, "refreshed": projectors.count])
             } else if let raw = args["raw"] as? String, !raw.isEmpty {
                 let targets = resolveHTTPTargets(args["target"] as? String)
-                if let first = targets.first {
-                    sendRawCommand(raw, to: first)
+                for pj in targets {
+                    sendRawCommand(raw, to: pj)
                 }
                 writeJSON(["ok": true, "raw": raw, "targetCount": targets.count])
             } else {

@@ -50,7 +50,7 @@ struct ContentView: View {
                     HStack(spacing: 0) {
                         Rectangle().fill(Theme.separator.swiftUI).frame(width: 1)
                         InspectorView(model: model)
-                            .frame(width: 316)
+                            .frame(width: 332)
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -104,6 +104,9 @@ struct ContentView: View {
                 onConfirm: {
                     model.powerConfirm = nil
                     model.fleet.setPower(on: req.turnOn, on: req.targets)
+                },
+                onCloseShutterInstead: {
+                    model.closeShutterInsteadOfPowerOff()
                 },
                 onCancel: {
                     model.powerConfirm = nil

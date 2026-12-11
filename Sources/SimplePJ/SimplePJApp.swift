@@ -61,12 +61,14 @@ struct SimplePJApp: App {
                 .disabled(model.fleet.projectors.isEmpty)
         }
 
-        CommandGroup(replacing: .pasteboard) {
+        CommandGroup(after: .pasteboard) {
+            Divider()
             Button(L("Copier l'adresse IP", "Copy IP Address")) { model.copySelectedIPs() }
-                .keyboardShortcut("c", modifiers: [.command])
+                .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.fleet.selection.isEmpty)
-            Button(L("Tout sélectionner", "Select All")) { model.selectAll() }
-                .keyboardShortcut("a", modifiers: [.command])
+            Button(L("Sélectionner tous les projecteurs", "Select All Projectors")) { model.selectAll() }
+                .keyboardShortcut("a", modifiers: [.command, .option])
+                .disabled(model.fleet.visibleProjectors.isEmpty)
             Divider()
             Button(L("Filtrer le parc", "Filter Fleet")) { model.searchFocusRequest += 1 }
                 .keyboardShortcut("f", modifiers: [.command])
@@ -221,6 +223,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         AppVersion.runIfRequested()
         let args = Array(CommandLine.arguments.dropFirst())
+        if args.contains("--help") || args.contains("-h") {
+            headless = true
+            HeadlessCLI.printHelpAndExit()
+        }
         if args.contains("--self-test") {
             headless = true
             SelfTest.runAndExit()
@@ -270,6 +276,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
         model.fleet.stopAllServices()
     }
 }

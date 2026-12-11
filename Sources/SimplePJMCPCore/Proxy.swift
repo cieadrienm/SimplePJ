@@ -31,7 +31,8 @@ public enum ProxyError: Error, CustomStringConvertible {
 }
 
 public func apiBaseURL(environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-    let port = environment["SIMPLEPJ_API_PORT"].flatMap { Int($0) } ?? 17930
+    let rawPort = environment["SIMPLEPJ_API_PORT"].flatMap { Int($0) }
+    let port = (rawPort.map { (1...65535).contains($0) ? $0 : 17930 }) ?? 17930
     return "http://127.0.0.1:\(port)"
 }
 
