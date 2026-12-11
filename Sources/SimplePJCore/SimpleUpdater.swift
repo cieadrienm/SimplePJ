@@ -570,10 +570,14 @@ public final class SimpleUpdater {
         proc.arguments = ["-dv", appURL.path]
         let pipe = Pipe()
         proc.standardError = pipe
-        proc.standardOutput = Pipe()
-        try? proc.run()
-        proc.waitUntilExit()
+        proc.standardOutput = FileHandle.nullDevice
+        do {
+            try proc.run()
+        } catch {
+            return nil
+        }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
         guard let output = String(data: data, encoding: .utf8) else { return nil }
         for line in output.split(separator: "\n") where line.hasPrefix("TeamIdentifier=") {
             return String(line.dropFirst("TeamIdentifier=".count))
@@ -581,17 +585,18 @@ public final class SimpleUpdater {
         return nil
     }
 
-    private nonisolated static func runProcess(_ path: String, arguments: [String]) throws {
+    internal nonisolated static func runProcess(_ path: String, arguments: [String]) throws {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: path)
         proc.arguments = arguments
         let errPipe = Pipe()
         proc.standardError = errPipe
-        proc.standardOutput = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
         try proc.run()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
         if proc.terminationStatus != 0 {
-            let errText = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let errText = String(data: errData, encoding: .utf8) ?? ""
             throw NSError(domain: "SimpleUpdater", code: Int(proc.terminationStatus), userInfo: [
                 NSLocalizedDescriptionKey: errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? tr("Échec de la commande \(path)", "Command \(path) failed")

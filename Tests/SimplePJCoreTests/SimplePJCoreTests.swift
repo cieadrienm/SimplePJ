@@ -530,4 +530,13 @@ struct SimplePJCoreTests {
         let csv = FleetExporter.render([pj], format: .csv)
         #expect(csv.contains("\"Line1\rLine2\""))
     }
+
+    @Test("SimpleUpdater runProcess drains >64KB stderr without pipe deadlock and rejects missing binaries cleanly")
+    func simpleUpdaterRunProcessNoPipeDeadlock() throws {
+        // >128 KB written to stderr would permanently deadlock if waitUntilExit() ran before pipe drain.
+        try SimpleUpdater.runProcess("/bin/sh", arguments: ["-c", "head -c 131072 /dev/zero | tr '\\0' 'A' >&2"])
+        #expect(throws: Error.self) {
+            try SimpleUpdater.runProcess("/nonexistent/simplepj-test-binary", arguments: [])
+        }
+    }
 }

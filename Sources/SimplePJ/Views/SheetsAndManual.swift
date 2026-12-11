@@ -1129,6 +1129,12 @@ struct UpdateSheet: View {
 
     var body: some View {
         let updater = model.updater
+        let isBusy: Bool = {
+            switch updater.state {
+            case .checking, .downloading, .installing: return true
+            default: return false
+            }
+        }()
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 12) {
                 ProjectorHeroGraphic(active: updater.state == .checking, size: 46)
@@ -1136,7 +1142,7 @@ struct UpdateSheet: View {
                     Text(L("Mises à jour — SimplePJ", "Software Update — SimplePJ"))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Theme.text.swiftUI)
-                    Text(L("Version installée : v\(updater.currentVersion) (build \(updater.currentBuild))", "Installed version: v\(updater.currentVersion) (build \(updater.currentBuild))"))
+                    Text(L("Version installée\u{00A0}: v\(updater.currentVersion) (build \(updater.currentBuild))", "Installed version: v\(updater.currentVersion) (build \(updater.currentBuild))"))
                         .font(.system(size: 11.5, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(Theme.textDim.swiftUI)
@@ -1190,18 +1196,19 @@ struct UpdateSheet: View {
                 }
 
             case .downloading(let progress):
+                let pct = Int((min(max(progress, 0), 1) * 100).rounded())
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Text(L("Téléchargement de la mise à jour…", "Downloading update…"))
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.text.swiftUI)
                         Spacer()
-                        Text("\(Int((progress * 100).rounded())) %")
+                        Text(L("\(pct)\u{00A0}%", "\(pct)%"))
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(Theme.accent.swiftUI)
                     }
-                    ProgressView(value: progress)
+                    ProgressView(value: min(max(progress, 0), 1))
                         .tint(Theme.accent.swiftUI)
                 }
                 .padding(.vertical, 10)
@@ -1237,17 +1244,24 @@ struct UpdateSheet: View {
                 TextButton(title: L("Rechercher à nouveau", "Check Again"), symbol: "arrow.clockwise", compact: true) {
                     updater.checkForUpdates(silent: false)
                 }
+                .disabled(isBusy)
+                .opacity(isBusy ? 0.45 : 1.0)
+                .accessibilityLabel(L("Rechercher des mises à jour à nouveau", "Check for updates again"))
                 Spacer()
                 if case .updateAvailable(let rel) = updater.state {
                     Button(L("Plus tard", "Later"), action: close)
                         .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel(L("Plus tard", "Later"))
                     TextButton(title: L("Mettre à jour et relancer", "Update & Relaunch"), symbol: "arrow.down.circle.fill", prominent: true) {
                         updater.downloadAndInstall(rel)
                     }
                     .keyboardShortcut(.defaultAction)
+                    .accessibilityLabel(L("Mettre à jour vers v\(rel.version) et relancer", "Update to v\(rel.version) and relaunch"))
                 } else {
                     Button(L("Fermer", "Close"), action: close)
                         .keyboardShortcut(.cancelAction)
+                        .disabled(isBusy)
+                        .accessibilityLabel(L("Fermer la fenêtre de mise à jour", "Close update sheet"))
                 }
             }
         }
@@ -1255,5 +1269,6 @@ struct UpdateSheet: View {
         .frame(width: 440)
         .background(Theme.panel.swiftUI)
         .preferredColorScheme(.dark)
+        .onExitCommand { if !isBusy { close() } }
     }
 }
