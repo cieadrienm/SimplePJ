@@ -3,7 +3,7 @@ import Foundation
 /// Version, build number, and build date reported by SimplePJ (status bar, About sheet, `--version`).
 /// Stamped into the bundle's `Info.plist` by `Scripts/bundle.sh`.
 struct AppVersion: Equatable, CustomStringConvertible, Sendable {
-    static let defaultVersion = "1.2.0"
+    static let defaultVersion = "1.2.1"
 
     let version: String
     let build: String?

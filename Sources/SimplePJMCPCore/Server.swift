@@ -5,7 +5,7 @@ public final class SimplePJMCPServer {
     let apiBase: String
     let version: String
 
-    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17930", version: String = "1.2.0") {
+    public init(transport: @escaping Transport, apiBase: String = "http://127.0.0.1:17930", version: String = "1.2.1") {
         self.transport = transport
         self.apiBase = apiBase
         self.version = version
