@@ -172,22 +172,47 @@ public enum IPv4Range {
 
 /// Kernel ARP table reader (`/usr/sbin/arp -an`) for associating MAC addresses with projector IPs.
 public enum ARPLookup {
-    public static func currentTable() -> [String: String] {
+    public static func currentTable(timeout: TimeInterval = 2.0) -> [String: String] {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/sbin/arp")
         proc.arguments = ["-an"]
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = FileHandle.nullDevice
+
+        final class DataBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var data = Data()
+            func set(_ d: Data) { lock.lock(); data = d; lock.unlock() }
+            func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
+        }
+        let box = DataBox()
+        let readGroup = DispatchGroup()
+        let exitSem = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in exitSem.signal() }
+
         do {
             try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            guard let text = String(data: data, encoding: .utf8) else { return [:] }
-            return parse(text)
         } catch {
             return [:]
         }
+
+        // Drain stdout concurrently on a background queue so the subprocess can never block on a full pipe buffer.
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            box.set(data)
+            readGroup.leave()
+        }
+
+        if exitSem.wait(timeout: .now() + max(0.2, timeout)) == .timedOut {
+            proc.terminate()
+            _ = exitSem.wait(timeout: .now() + 0.3)
+            return [:]
+        }
+        _ = readGroup.wait(timeout: .now() + 0.5)
+        guard let text = String(data: box.get(), encoding: .utf8) else { return [:] }
+        return parse(text)
     }
 
     public static func parse(_ output: String) -> [String: String] {

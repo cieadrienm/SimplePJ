@@ -68,6 +68,7 @@ struct InspectorView: View {
                     HStack(spacing: 6) {
                         Text(pj.endpointLabel)
                             .font(.system(size: 11.5, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textDim.swiftUI)
                             .textSelection(.enabled)
                         Chip(text: L("CLASSE \(pj.pjlinkClass)", "CLASS \(pj.pjlinkClass)"), tint: pj.pjlinkClass >= 2 ? Theme.tcp.swiftUI : Theme.textDim.swiftUI)
@@ -83,6 +84,7 @@ struct InspectorView: View {
                         if let lat = pj.latencyMs {
                             Text("· \(Format.latency(lat))")
                                 .font(.system(size: 10.5, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.textFaint.swiftUI)
                         }
                     }
@@ -372,13 +374,14 @@ struct InspectorView: View {
                     HStack {
                         Text(
                             pj.isPanasonic
-                                ? L("Optique motorisée (VXX:LNSI2..5 / Home LNSI1)", "Motorized Lens (VXX:LNSI2..5 / Home LNSI1)")
+                                ? L("Optique motorisée (VXX:LNSI)", "Motorized Lens (VXX:LNSI)")
                                 : (pj.isEpson
-                                    ? L("Optique motorisée ELPLU03 / 03S (LENS / HLENS / FOCUS / ZOOM)", "Motorized Lens ELPLU03 / 03S (LENS / HLENS / FOCUS / ZOOM)")
-                                    : L("Bloc optique motorisé (Shift / Focus / Zoom)", "Motorized Lens (Shift / Focus / Zoom)"))
+                                    ? L("Optique ELPLU03 / 03S", "ELPLU03 / 03S Lens")
+                                    : L("Optique motorisée", "Motorized Lens"))
                         )
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textDim.swiftUI)
+                        .lineLimit(1)
                         Spacer()
                         HStack(spacing: 3) {
                             ForEach([1, 3, 6], id: \.self) { step in
@@ -388,6 +391,7 @@ struct InspectorView: View {
                                 } label: {
                                     Text("×\(step)")
                                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                        .monospacedDigit()
                                         .padding(.horizontal, 5)
                                         .padding(.vertical, 2)
                                         .foregroundStyle(sel ? Theme.background.swiftUI : Theme.textDim.swiftUI)
@@ -398,6 +402,7 @@ struct InspectorView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .help(L("Nombre d'impulsions moteur par clic ou flèche clavier (×\(step))", "Motor step impulses per click or arrow key (×\(step))"))
+                                .accessibilityLabel(L("Pas moteur ×\(step)", "Motor step ×\(step)"))
                             }
                         }
                     }
@@ -432,9 +437,13 @@ struct InspectorView: View {
                                 TextButton(title: "−", symbol: "minus.magnifyingglass", compact: true) {
                                     model.fleet.triggerLens(.focusMinus, steps: model.lensStepMultiplier, on: [pj])
                                 }
+                                .help(OptomaLensAction.focusMinus.label)
+                                .accessibilityLabel(OptomaLensAction.focusMinus.label)
                                 TextButton(title: "+", symbol: "plus.magnifyingglass", compact: true) {
                                     model.fleet.triggerLens(.focusPlus, steps: model.lensStepMultiplier, on: [pj])
                                 }
+                                .help(OptomaLensAction.focusPlus.label)
+                                .accessibilityLabel(OptomaLensAction.focusPlus.label)
                             }
                             HStack(spacing: 5) {
                                 Text("Zoom")
@@ -444,9 +453,13 @@ struct InspectorView: View {
                                 TextButton(title: "−", symbol: "arrow.down.right.and.arrow.up.left", compact: true) {
                                     model.fleet.triggerLens(.zoomMinus, steps: model.lensStepMultiplier, on: [pj])
                                 }
+                                .help(OptomaLensAction.zoomMinus.label)
+                                .accessibilityLabel(OptomaLensAction.zoomMinus.label)
                                 TextButton(title: "+", symbol: "arrow.up.left.and.arrow.down.right", compact: true) {
                                     model.fleet.triggerLens(.zoomPlus, steps: model.lensStepMultiplier, on: [pj])
                                 }
+                                .help(OptomaLensAction.zoomPlus.label)
+                                .accessibilityLabel(OptomaLensAction.zoomPlus.label)
                             }
                             if pj.isEpson {
                                 HStack(spacing: 5) {
@@ -457,9 +470,13 @@ struct InspectorView: View {
                                     TextButton(title: "−", symbol: "trapezoid.and.line.horizontal", compact: true) {
                                         model.fleet.triggerLens(.distortionMinus, steps: model.lensStepMultiplier, on: [pj])
                                     }
+                                    .help(OptomaLensAction.distortionMinus.label)
+                                    .accessibilityLabel(OptomaLensAction.distortionMinus.label)
                                     TextButton(title: "+", symbol: "trapezoid.and.line.vertical", compact: true) {
                                         model.fleet.triggerLens(.distortionPlus, steps: model.lensStepMultiplier, on: [pj])
                                     }
+                                    .help(OptomaLensAction.distortionPlus.label)
+                                    .accessibilityLabel(OptomaLensAction.distortionPlus.label)
                                 }
                             }
                             HStack(spacing: 5) {
@@ -515,6 +532,7 @@ struct InspectorView: View {
         }
         .buttonStyle(.plain)
         .help("\(action.label) (\(pj.isPanasonic ? action.panasonicNTCommand() : (pj.isEpson ? (action.epsonESCVPCommands.first ?? "") : (action.rs232Commands.first ?? "")))) · ↑↓←→ ou ⇧/⌥ = pas rapide")
+        .accessibilityLabel(action.label)
     }
 
     private func inputsSection(_ pj: Projector, online: Bool) -> some View {
@@ -523,6 +541,7 @@ struct InspectorView: View {
                 if let res = pj.inputResolution {
                     Text(res)
                         .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.tcp.swiftUI)
                 }
             }
@@ -541,8 +560,9 @@ struct InspectorView: View {
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(active ? Theme.background.swiftUI : Theme.text.swiftUI)
                                     .lineLimit(1)
-                                Text("Code \(inp.code) · \(inp.category.label)")
+                                Text("\(inp.code) · \(inp.category.shortLabel)")
                                     .font(.system(size: 9.5, design: .monospaced))
+                                    .monospacedDigit()
                                     .foregroundStyle(active ? Theme.background.swiftUI.opacity(0.75) : Theme.textFaint.swiftUI)
                                     .lineLimit(1)
                             }
@@ -558,11 +578,14 @@ struct InspectorView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!online)
+                    .help(L("Basculer sur \(inp.fullLabel) (%1INPT \(inp.code))", "Switch to \(inp.fullLabel) (%1INPT \(inp.code))"))
+                    .accessibilityLabel(L("Entrée \(inp.displayName) (code \(inp.code))", "Input \(inp.displayName) (code \(inp.code))"))
                 }
             }
             if let native = pj.nativeResolution {
                 Text(L("Matrice native : \(native)", "Native matrix: \(native)") + (pj.inputResolution.map { L(" · Signal reçu : \($0)", " · Input signal: \($0)") } ?? ""))
                     .font(.system(size: 10.5, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textFaint.swiftUI)
             }
         }
@@ -672,6 +695,7 @@ struct InspectorView: View {
                             Spacer(minLength: 0)
                             Text(Format.latency(ex.durationMs))
                                 .font(.system(size: 9.5, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.textFaint.swiftUI)
                         }
                     }
@@ -895,6 +919,7 @@ struct InspectorView: View {
                                 .foregroundStyle(Theme.tcp.swiftUI)
                             Text(pj.endpointLabel)
                                 .font(.system(size: 10.5, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.textDim.swiftUI)
                             Button {
                                 model.fleet.selection.remove(pj.id)
@@ -905,6 +930,7 @@ struct InspectorView: View {
                             }
                             .buttonStyle(.plain)
                             .help(L("Retirer \(pj.displayTitle) de la sélection", "Remove \(pj.displayTitle) from selection"))
+                            .accessibilityLabel(L("Retirer \(pj.displayTitle) de la sélection", "Remove \(pj.displayTitle) from selection"))
                         }
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
@@ -994,9 +1020,10 @@ struct InspectorView: View {
             // Motorized Lens Shift + Focus + Zoom across all selected projectors
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(L("Décalage de lentille (Shift) / Focus / Zoom groupé", "Group Lens Shift / Focus / Zoom"))
+                    Text(L("Optique groupée (Shift / Focus / Zoom)", "Group Lens (Shift / Focus / Zoom)"))
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(Theme.textDim.swiftUI)
+                        .lineLimit(1)
                     Spacer()
                     HStack(spacing: 3) {
                         ForEach([1, 3, 6], id: \.self) { step in
@@ -1006,6 +1033,7 @@ struct InspectorView: View {
                             } label: {
                                 Text("×\(step)")
                                     .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                                    .monospacedDigit()
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
                                     .foregroundStyle(sel ? Theme.background.swiftUI : Theme.textDim.swiftUI)
@@ -1015,6 +1043,8 @@ struct InspectorView: View {
                                     )
                             }
                             .buttonStyle(.plain)
+                            .help(L("Pas moteur ×\(step)", "Motor step ×\(step)"))
+                            .accessibilityLabel(L("Pas moteur ×\(step)", "Motor step ×\(step)"))
                         }
                     }
                 }
@@ -1121,6 +1151,7 @@ struct InspectorView: View {
         }
         .buttonStyle(.plain)
         .help("\(action.label) → \(targets.count) VP · ↑↓←→ ou ⇧/⌥ = pas rapide")
+        .accessibilityLabel("\(action.label) (\(targets.count))")
     }
 
     private func multiInputsSection(_ selected: [Projector]) -> some View {
@@ -1147,8 +1178,9 @@ struct InspectorView: View {
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(active ? Theme.background.swiftUI : Theme.text.swiftUI)
                                     .lineLimit(1)
-                                Text("Code \(inp.code) · \(inp.category.label)")
+                                Text("\(inp.code) · \(inp.category.shortLabel)")
                                     .font(.system(size: 9.5, design: .monospaced))
+                                    .monospacedDigit()
                                     .foregroundStyle(active ? Theme.background.swiftUI.opacity(0.75) : Theme.textFaint.swiftUI)
                                     .lineLimit(1)
                             }
@@ -1163,6 +1195,8 @@ struct InspectorView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .help(L("Basculer la sélection sur \(inp.fullLabel) (%1INPT \(inp.code))", "Switch selection to \(inp.fullLabel) (%1INPT \(inp.code))"))
+                    .accessibilityLabel(L("Entrée groupée \(inp.displayName) (code \(inp.code))", "Group input \(inp.displayName) (code \(inp.code))"))
                 }
             }
         }
@@ -1193,6 +1227,7 @@ struct InspectorView: View {
                 .frame(width: 86, alignment: .leading)
             Text(value)
                 .font(.system(size: 11, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.text.swiftUI)
                 .textSelection(.enabled)
                 .lineLimit(2)

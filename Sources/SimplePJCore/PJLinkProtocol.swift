@@ -148,6 +148,18 @@ public enum PJLinkInputCategory: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// Compact label that fits cleanly inside 2-column inspector input tiles without truncation.
+    public var shortLabel: String {
+        switch self {
+        case .rgb: return "RGB"
+        case .video: return L("Vidéo", "Video")
+        case .digital: return L("Num.", "Digital")
+        case .storage: return "USB"
+        case .network: return L("Réseau", "Network")
+        case .other: return L("Entrée", "Input")
+        }
+    }
+
     public var symbol: String {
         switch self {
         case .rgb: return "display"
@@ -385,13 +397,15 @@ public enum PJLinkGreeting: Equatable, Sendable {
 
     public static func parse(_ line: String) -> PJLinkGreeting? {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == "PJLINK 0" { return .noAuth }
-        if trimmed == "PJLINK ERRA" { return .authError }
-        if trimmed.hasPrefix("PJLINK 1 ") {
+        let upper = trimmed.uppercased()
+        if upper == "PJLINK 0" { return .noAuth }
+        if upper == "PJLINK ERRA" { return .authError }
+        if upper.hasPrefix("PJLINK 1 ") {
+            // Preserve the exact case of the challenge token because MD5 is case-sensitive.
             let token = String(trimmed.dropFirst("PJLINK 1 ".count)).trimmingCharacters(in: .whitespacesAndNewlines)
             if !token.isEmpty { return .challenge(token) }
         }
-        if trimmed == "PJLINK 1" { return .challenge("") }
+        if upper == "PJLINK 1" { return .challenge("") }
         return nil
     }
 }

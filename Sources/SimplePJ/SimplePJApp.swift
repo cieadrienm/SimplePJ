@@ -243,7 +243,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             headless = true
             let path = index + 1 < args.count && !args[index + 1].hasPrefix("-") ? args[index + 1] : "/tmp/simplepj.png"
             let view = args.firstIndex(of: "--view").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "cards"
-            Snapshot.runCLISnapshot(outputPath: path, view: view)
+            let width = args.firstIndex(of: "--width").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } ?? 1380
+            let height = args.firstIndex(of: "--height").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } ?? 820
+            Snapshot.runCLISnapshot(outputPath: path, view: view, size: CGSize(width: max(800, width), height: max(500, height)))
         }
     }
 

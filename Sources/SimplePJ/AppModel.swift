@@ -99,7 +99,7 @@ final class AppModel {
     }
 
     var currentInterface: NetworkInterface? {
-        NetworkInterface.scannableInterfaces().first { $0.cidr == fleet.rangeInput }
+        fleet.cachedInterfaces.first { $0.cidr == fleet.rangeInput }
     }
 
     func useInterface(_ iface: NetworkInterface) {
@@ -356,6 +356,8 @@ final class AppModel {
                         fleet.addProjector(ip: ep.ip, port: ep.port)
                     }
                     flash(L("\(Format.count(endpoints.count, "projecteur")) importé\(endpoints.count > 1 ? "s" : "")", "\(endpoints.count) projector\(endpoints.count > 1 ? "s" : "") imported"))
+                } else {
+                    throw NSError(domain: "SimplePJ", code: 2, userInfo: [NSLocalizedDescriptionKey: L("Format de fichier non reconnu : \(url.lastPathComponent)", "Unrecognized file format: \(url.lastPathComponent)")])
                 }
             }
         } catch {

@@ -206,6 +206,11 @@ public struct Projector: Identifiable, Hashable, Codable, Sendable {
         connectionState == .online && power == .on && !shutter.isVideoMuted
     }
 
+    /// True when the projector is online, powered on, and has its optical shutter closed (stage blackout).
+    public var isOnlineShutterClosed: Bool {
+        connectionState == .online && power == .on && shutter.isVideoMuted
+    }
+
     /// Maximum lamp/laser hours across installed light sources.
     public var maxLampHours: Int? {
         lamps.map(\.hours).max()

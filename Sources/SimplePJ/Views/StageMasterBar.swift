@@ -22,12 +22,16 @@ struct StageMasterBar: View {
                     .foregroundStyle(Theme.accent.swiftUI)
                 Text(L("TOUS LES VP (\(targets.count))", "ALL PROJECTORS (\(targets.count))"))
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .lineLimit(1)
                     .foregroundStyle(Theme.text.swiftUI)
             }
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.05)))
             .help(L("La barre maîtresse pilote toujours l'ensemble des vidéoprojecteurs du parc (\(targets.count) VP)", "The master bar always controls all projectors in the fleet (\(targets.count) PJ)"))
+            .accessibilityLabel(L("Portée barre maîtresse : tous les projecteurs (\(targets.count))", "Master bar scope: all projectors (\(targets.count))"))
 
             Divider().frame(height: 16)
 
@@ -43,7 +47,7 @@ struct StageMasterBar: View {
                 ) {
                     model.fleet.setShutter(closed: true, on: targets)
                 }
-                .help(L("Fermer le volet optique / AV Mute (31) sur tous les projecteurs", "Close optical shutter / AV Mute (31) on all projectors"))
+                .help(L("Fermer le volet optique / AV Mute (31) sur tous les projecteurs (⌘B)", "Close optical shutter / AV Mute (31) on all projectors (⌘B)"))
 
                 TextButton(
                     title: L("Ouvrir volets", "Open Shutters"),
@@ -55,7 +59,7 @@ struct StageMasterBar: View {
                 ) {
                     model.fleet.setShutter(closed: false, on: targets)
                 }
-                .help(L("Ouvrir le volet optique / AV Mute (30) sur tous les projecteurs", "Open optical shutter / AV Mute (30) on all projectors"))
+                .help(L("Ouvrir le volet optique / AV Mute (30) sur tous les projecteurs (⇧⌘B)", "Open optical shutter / AV Mute (30) on all projectors (⇧⌘B)"))
             }
 
             Divider().frame(height: 16)
@@ -98,7 +102,7 @@ struct StageMasterBar: View {
             ) {
                 model.fleet.setFreeze(!anyFrozen, on: targets)
             }
-            .help(L("Geler ou dégeler l'image sur tous les projecteurs (PJLink Classe 2 %2FREZ)", "Freeze or unfreeze image on all projectors (PJLink Class 2 %2FREZ)"))
+            .help(L("Geler ou dégeler l'image sur tous les projecteurs (⌃⌘F · PJLink Classe 2 %2FREZ)", "Freeze or unfreeze image on all projectors (⌃⌘F · PJLink Class 2 %2FREZ)"))
 
             Menu {
                 ForEach(OptomaTestPattern.allCases) { pat in
@@ -128,7 +132,8 @@ struct StageMasterBar: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(!hasTargets)
-            .help(L("Afficher ou masquer les grilles de calage sur tous les projecteurs (Panasonic, Epson, Optoma)", "Show or hide alignment grids on all projectors (Panasonic, Epson, Optoma)"))
+            .help(L("Afficher ou masquer les grilles de calage sur tous les projecteurs (⌘G · Panasonic, Epson, Optoma)", "Show or hide alignment grids on all projectors (⌘G · Panasonic, Epson, Optoma)"))
+            .accessibilityLabel(L("Mire et grille de calage pour tout le parc", "Fleet Alignment Grid Menu"))
 
             Menu {
                 ForEach(model.fleet.commonInputsForAllProjectors) { input in
@@ -159,59 +164,89 @@ struct StageMasterBar: View {
             .fixedSize()
             .disabled(!hasTargets)
             .help(L("Basculer l'entrée vidéo sur tous les projecteurs du parc", "Switch video input on all projectors in the fleet"))
+            .accessibilityLabel(L("Entrée vidéo pour tout le parc", "Fleet Video Input Menu"))
 
             Spacer(minLength: 8)
 
-            // Live Stage Telemetry Pills
-            HStack(spacing: 8) {
-                stageStatPill(
-                    count: model.fleet.projectingCount,
-                    label: L("en projection", "projecting"),
-                    tint: Theme.alive.swiftUI,
-                    active: model.fleet.projectingCount > 0
-                )
-                stageStatPill(
-                    count: model.fleet.shutterClosedCount,
-                    label: L("volet fermé", "shutter closed"),
-                    tint: Theme.accent.swiftUI,
-                    active: model.fleet.shutterClosedCount > 0
-                )
-                stageStatPill(
-                    count: model.fleet.standbyCount,
-                    label: L("en veille", "standby"),
-                    tint: Theme.standby.swiftUI,
-                    active: model.fleet.standbyCount > 0
-                )
-                if model.fleet.alertCount > 0 {
-                    stageStatPill(
-                        count: model.fleet.alertCount,
-                        label: model.fleet.alertCount > 1 ? L("alertes", "alerts") : L("alerte", "alert"),
-                        tint: Theme.danger.swiftUI,
-                        active: true
-                    )
-                }
-            }
+            // Isolated live telemetry leaf view (G46)
+            StageMasterTelemetryPills(fleet: model.fleet)
         }
         .padding(.horizontal, 12)
         .frame(height: 36)
         .background(Theme.header.swiftUI)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.separator.swiftUI).frame(height: 1) }
     }
+}
 
-    private func stageStatPill(count: Int, label: String, tint: Color, active: Bool) -> some View {
-        HStack(spacing: 5) {
+/// Isolated leaf subview for live stage telemetry pills (G46 / G54).
+/// Adapts smoothly between full labels (wide window) and compact count pills (compact 1024px window).
+private struct StageMasterTelemetryPills: View {
+    let fleet: FleetController
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            pillRow(compact: false)
+            pillRow(compact: true)
+        }
+    }
+
+    private func pillRow(compact: Bool) -> some View {
+        HStack(spacing: compact ? 5 : 8) {
+            stageStatPill(
+                count: fleet.projectingCount,
+                label: L("en projection", "projecting"),
+                tint: Theme.alive.swiftUI,
+                active: fleet.projectingCount > 0,
+                compact: compact
+            )
+            stageStatPill(
+                count: fleet.shutterClosedCount,
+                label: L("volet fermé", "shutter closed"),
+                tint: Theme.accent.swiftUI,
+                active: fleet.shutterClosedCount > 0,
+                compact: compact
+            )
+            stageStatPill(
+                count: fleet.standbyCount,
+                label: L("en veille", "standby"),
+                tint: Theme.standby.swiftUI,
+                active: fleet.standbyCount > 0,
+                compact: compact
+            )
+            if fleet.alertCount > 0 {
+                stageStatPill(
+                    count: fleet.alertCount,
+                    label: fleet.alertCount > 1 ? L("alertes", "alerts") : L("alerte", "alert"),
+                    tint: Theme.danger.swiftUI,
+                    active: true,
+                    compact: compact
+                )
+            }
+        }
+        .fixedSize()
+    }
+
+    private func stageStatPill(count: Int, label: String, tint: Color, active: Bool, compact: Bool) -> some View {
+        HStack(spacing: compact ? 4 : 5) {
             Circle()
                 .fill(active ? tint : Theme.textFaint.swiftUI.opacity(0.5))
                 .frame(width: 6, height: 6)
             Text("\(count)")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(active ? tint : Theme.textFaint.swiftUI)
-            Text(label)
-                .font(.system(size: 10.5))
-                .foregroundStyle(active ? Theme.textDim.swiftUI : Theme.textFaint.swiftUI)
+            if !compact {
+                Text(label)
+                    .font(.system(size: 10.5))
+                    .lineLimit(1)
+                    .foregroundStyle(active ? Theme.textDim.swiftUI : Theme.textFaint.swiftUI)
+            }
         }
-        .padding(.horizontal, 7)
+        .padding(.horizontal, compact ? 6 : 7)
         .padding(.vertical, 2.5)
         .background(RoundedRectangle(cornerRadius: 4).fill(active ? tint.opacity(0.10) : Color.white.opacity(0.02)))
+        .help("\(count) \(label)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(count) \(label)")
     }
 }

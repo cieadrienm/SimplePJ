@@ -64,7 +64,6 @@ public enum PJLinkClient {
         var updated = projector
         var replies: [PJLinkReply] = []
         var exchanges: [PJLinkExchange] = []
-        var succeededCommands: [PJLinkCommand] = []
         var hadNonBenignError = false
         let sessionStart = DispatchTime.now()
 
@@ -185,13 +184,34 @@ public enum PJLinkClient {
                 if let err = reply.error, err != .undefinedCommand && err != .unavailableTime {
                     hadNonBenignError = true
                 }
-                if reply.isOK {
-                    succeededCommands.append(command)
-                }
                 if case .inputNameQuery(let inputCode) = command, reply.error == nil {
                     updated.applyInputName(code: inputCode, name: reply.value)
                 } else {
                     updated.apply(reply: reply)
+                }
+                // Apply optimistic updates immediately on OK so subsequent authoritative query replies
+                // in the same batch (e.g. `[.shutterClose, .shutterQuery]`) are never overwritten.
+                if reply.isOK {
+                    switch command {
+                    case .powerOn:
+                        if updated.power == .standby || updated.power == .unknown { updated.power = .warming }
+                    case .powerOff:
+                        if updated.power == .on { updated.power = .cooling }
+                    case .shutterClose:
+                        updated.shutter = .videoAndAudioMuted
+                    case .shutterOpen:
+                        updated.shutter = .open
+                    case .shutterVideoMute(let mute):
+                        updated.shutter = updated.shutter.applying(videoMute: mute)
+                    case .shutterAudioMute(let mute):
+                        updated.shutter = updated.shutter.applying(audioMute: mute)
+                    case .inputSelect(let code):
+                        updated.currentInput = code
+                    case .freeze(let f):
+                        updated.freeze = f
+                    default:
+                        break
+                    }
                 }
             }
         }
@@ -203,30 +223,6 @@ public enum PJLinkClient {
         updated.lastSeen = Date()
         if !hadNonBenignError {
             updated.lastError = nil
-        }
-
-        // Apply optimistic state updates only for action commands confirmed with OK
-        for command in succeededCommands {
-            switch command {
-            case .powerOn:
-                if updated.power == .standby || updated.power == .unknown { updated.power = .warming }
-            case .powerOff:
-                if updated.power == .on { updated.power = .cooling }
-            case .shutterClose:
-                updated.shutter = .videoAndAudioMuted
-            case .shutterOpen:
-                updated.shutter = .open
-            case .shutterVideoMute(let mute):
-                updated.shutter = updated.shutter.applying(videoMute: mute)
-            case .shutterAudioMute(let mute):
-                updated.shutter = updated.shutter.applying(audioMute: mute)
-            case .inputSelect(let code):
-                updated.currentInput = code
-            case .freeze(let f):
-                updated.freeze = f
-            default:
-                break
-            }
         }
 
         return PJLinkSessionResult(

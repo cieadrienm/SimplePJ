@@ -81,6 +81,7 @@ struct ProjectorCard: View {
                     HStack(spacing: 6) {
                         Text(projector.endpointLabel)
                             .font(.system(size: 11, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textDim.swiftUI)
                         if !projector.hardwareTitle.isEmpty {
                             Text("·").foregroundStyle(Theme.textFaint.swiftUI)
@@ -91,6 +92,7 @@ struct ProjectorCard: View {
                         }
                         Text("· Cl.\(projector.pjlinkClass)")
                             .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textFaint.swiftUI)
                     }
                 }
@@ -181,6 +183,7 @@ struct ProjectorCard: View {
                     .buttonStyle(.plain)
                     .disabled(!online)
                     .help(projector.freeze ? L("Dégeler l'image (%2FREZ 0)", "Unfreeze image (%2FREZ 0)") : L("Geler l'image (%2FREZ 1)", "Freeze image (%2FREZ 1)"))
+                    .accessibilityLabel(projector.freeze ? L("Dégeler l'image", "Unfreeze Image") : L("Geler l'image", "Freeze Image"))
                 }
 
                 // Optoma ProScene (ZU920ST) & Epson Pro L (EB-L1755U) Grid button
@@ -207,6 +210,7 @@ struct ProjectorCard: View {
                             ? L("Masquer la grille de calage (⌘G)", "Hide Alignment Grid (⌘G)")
                             : L("Afficher la grille de calage (Panasonic NTCONTROL:1024 / Epson ESC/VP.net:3629 / Optoma TCP:23) (⌘G)", "Show Alignment Grid (Panasonic NTCONTROL:1024 / Epson ESC/VP.net:3629 / Optoma TCP:23) (⌘G)")
                     )
+                    .accessibilityLabel(hasGrid ? L("Masquer la grille de calage", "Hide Alignment Grid") : L("Afficher la grille de calage", "Show Alignment Grid"))
                 }
             }
 
@@ -228,6 +232,7 @@ struct ProjectorCard: View {
                     let displayRes = (res == "Aucun signal" || res == "No signal") ? L("Aucun signal", "No signal") : res
                     Text(displayRes)
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle((res == "Aucun signal" || res == "No signal") ? Theme.textFaint.swiftUI : Theme.textDim.swiftUI)
                 } else if projector.connectionState == .online && projector.pjlinkClass >= 2 && projector.power == .standby {
                     Text(L("Aucun signal", "No signal"))
@@ -246,11 +251,13 @@ struct ProjectorCard: View {
                     HStack(spacing: 8) {
                         Label(projector.lampSummary, systemImage: "lightbulb.fill")
                             .font(.system(size: 10.5, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textDim.swiftUI)
 
                         if let filt = projector.filterHours {
                             Label("\(filt) h", systemImage: "aqi.medium")
                                 .font(.system(size: 10.5, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(projector.errors.filter != .ok ? Theme.warning.swiftUI : Theme.textFaint.swiftUI)
                         }
 
@@ -269,6 +276,7 @@ struct ProjectorCard: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("Afficher le détail des lampes, du filtre et des 6 capteurs ERST", "Show lamp, filter, and 6-sensor ERST diagnostics"))
+                .accessibilityLabel(L("Diagnostic lampes, filtre et capteurs ERST", "Lamp, filter, and ERST diagnostics"))
                 .popover(isPresented: $showTelemetryPopover, arrowEdge: .bottom) {
                     ProjectorTelemetryPopover(projector: projector)
                 }
@@ -285,12 +293,14 @@ struct ProjectorCard: View {
                         .foregroundStyle(Theme.accent.swiftUI)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L("Tester les mots de passe PJLink d'usine", "Test factory PJLink passwords"))
                 }
 
                 Spacer(minLength: 0)
 
                 Text(Format.latency(projector.latencyMs))
                     .font(.system(size: 10, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(Theme.textFaint.swiftUI)
             }
         }
@@ -321,7 +331,7 @@ struct ProjectorCard: View {
         case .online:
             if projector.isProjectingLight {
                 Chip(text: L("EN PROJECTION", "PROJECTING"), tint: Theme.alive.swiftUI, filled: false)
-            } else if projector.isShutterClosed {
+            } else if projector.isOnlineShutterClosed {
                 Chip(text: L("NOIR", "BLACKOUT"), tint: Theme.accent.swiftUI, filled: true)
             } else {
                 Chip(text: projector.power.shortLabel, tint: Theme.powerColor(projector.power).swiftUI)
@@ -423,30 +433,37 @@ struct ProjectorTableView: View {
 
     var body: some View {
         let items = model.fleet.visibleProjectors
-        VStack(spacing: 0) {
-            headerRow
-            Rectangle().fill(Theme.separator.swiftUI).frame(height: 1)
+        GeometryReader { geo in
+            let tableMinWidth: CGFloat = 760
+            let contentWidth = max(geo.size.width, tableMinWidth)
+            ScrollView(.horizontal, showsIndicators: geo.size.width < tableMinWidth) {
+                VStack(spacing: 0) {
+                    headerRow
+                    Rectangle().fill(Theme.separator.swiftUI).frame(height: 1)
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, pj in
-                        tableRow(pj, index: index)
+                    ScrollView(.vertical) {
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, pj in
+                                tableRow(pj, index: index)
+                            }
+                        }
                     }
                 }
+                .frame(width: contentWidth, height: geo.size.height)
             }
         }
         .background(Theme.background.swiftUI)
     }
 
     private var headerRow: some View {
-        HStack(spacing: 5) {
-            sortHeader(L("État", "State"), col: .status, width: 48)
+        HStack(spacing: 6) {
+            sortHeader(L("État", "State"), col: .status, width: 54)
             sortHeader(L("Projecteur", "Projector"), col: .name, width: nil)
-            sortHeader("IP", col: .ip, width: 70)
-            sortHeader(L("Modèle", "Model"), col: .model, width: 88)
+            sortHeader("IP", col: .ip, width: 76)
+            sortHeader(L("Modèle", "Model"), col: .model, width: 126)
             sortHeader(L("Alim.", "Power"), col: .power, width: 64)
             sortHeader(L("Volet / Mute", "Shutter / Mute"), col: .shutter, width: 106)
-            sortHeader(L("Entrée", "Input"), col: .input, width: 96)
+            sortHeader(L("Entrée", "Input"), col: .input, width: 92)
             sortHeader(L("Lampe", "Lamp"), col: .lamp, width: 58)
             sortHeader(L("Latence", "Latency"), col: .latency, width: 50, alignment: .trailing)
         }
@@ -490,18 +507,18 @@ struct ProjectorTableView: View {
         let online = pj.connectionState == .online
         let rowBg = selected ? Theme.laneSelected.swiftUI : (index.isMultiple(of: 2) ? Theme.lane.swiftUI : Theme.laneAlt.swiftUI)
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             // Status
             HStack(spacing: 4) {
                 Circle()
                     .fill(Theme.statusColor(pj).swiftUI)
                     .frame(width: 7, height: 7)
-                Text(online ? (pj.isProjectingLight ? L("Actif", "Live") : (pj.isShutterClosed ? L("Noir", "Black") : pj.power.label)) : pj.connectionState.label)
+                Text(online ? (pj.isProjectingLight ? L("Actif", "Live") : (pj.isOnlineShutterClosed ? L("Noir", "Black") : pj.power.label)) : pj.connectionState.label)
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(online ? Theme.text.swiftUI : Theme.textDim.swiftUI)
                     .lineLimit(1)
             }
-            .frame(width: 48, alignment: .leading)
+            .frame(width: 54, alignment: .leading)
 
             // Name + Tag
             HStack(spacing: 5) {
@@ -516,21 +533,22 @@ struct ProjectorTableView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .frame(minWidth: 110, maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 100, maxWidth: .infinity, alignment: .leading)
 
             // IP
             Text(pj.endpointLabel)
                 .font(.system(size: 11, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.text.swiftUI)
                 .lineLimit(1)
-                .frame(width: 70, alignment: .leading)
+                .frame(width: 76, alignment: .leading)
 
             // Model
             Text(pj.hardwareTitle.isEmpty ? "—" : pj.hardwareTitle)
                 .font(.system(size: 11))
                 .foregroundStyle(Theme.textDim.swiftUI)
                 .lineLimit(1)
-                .frame(width: 88, alignment: .leading)
+                .frame(width: 126, alignment: .leading)
 
             // Direct segmented Power switch: [ ON | OFF ]
             HStack(spacing: 0) {
@@ -599,6 +617,7 @@ struct ProjectorTableView: View {
                 .buttonStyle(.plain)
                 .disabled(!online)
                 .help(pj.shutter.isAudioMuted ? L("Rétablir le son (AVMT 20)", "Unmute audio (AVMT 20)") : L("Couper le son (AVMT 21)", "Mute audio (AVMT 21)"))
+                .accessibilityLabel(pj.shutter.isAudioMuted ? L("Rétablir le son", "Unmute Audio") : L("Couper le son", "Mute Audio"))
             }
             .frame(width: 106, alignment: .leading)
 
@@ -621,6 +640,7 @@ struct ProjectorTableView: View {
                         if let res = pj.inputResolution {
                             Text(res)
                                 .font(.system(size: 9, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.textFaint.swiftUI)
                                 .lineLimit(1)
                         }
@@ -638,8 +658,9 @@ struct ProjectorTableView: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .disabled(!online)
-            .frame(width: 96, alignment: .leading)
+            .frame(width: 92, alignment: .leading)
             .help(L("Changer l'entrée vidéo (%1INPT)", "Switch video input (%1INPT)"))
+            .accessibilityLabel(L("Entrée vidéo de \(pj.displayTitle)", "Video input for \(pj.displayTitle)"))
 
             // Clickable Lamp & ERST Health Popover
             Button {
@@ -648,6 +669,7 @@ struct ProjectorTableView: View {
                 HStack(spacing: 4) {
                     Text(verbatim: pj.maxLampHours.map { "\($0) h" } ?? "—")
                         .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.textDim.swiftUI)
                         .lineLimit(1)
                     if !pj.errors.isHealthy {
@@ -661,6 +683,7 @@ struct ProjectorTableView: View {
             .buttonStyle(.plain)
             .frame(width: 58, alignment: .leading)
             .help(L("Détail des lampes, du filtre et des 6 capteurs ERST", "Lamp, filter, and 6-sensor ERST diagnostics"))
+            .accessibilityLabel(L("Diagnostic lampes et capteurs ERST de \(pj.displayTitle)", "Lamp and ERST diagnostics for \(pj.displayTitle)"))
             .popover(
                 isPresented: Binding(
                     get: { popoverProjectorID == pj.id },
@@ -674,6 +697,7 @@ struct ProjectorTableView: View {
             // Latency
             Text(Format.latency(pj.latencyMs))
                 .font(.system(size: 11, design: .monospaced))
+                .monospacedDigit()
                 .foregroundStyle(Theme.textFaint.swiftUI)
                 .lineLimit(1)
                 .frame(width: 50, alignment: .trailing)
@@ -756,6 +780,7 @@ struct ProjectorTelemetryPopover: View {
                         Spacer()
                         Text(verbatim: "\(lamp.hours) h · \(lamp.isOn ? L("Allumée", "On") : L("Éteinte", "Off"))")
                             .font(.system(size: 11, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textDim.swiftUI)
                     }
                 }
@@ -772,6 +797,7 @@ struct ProjectorTelemetryPopover: View {
                     Spacer()
                     Text(verbatim: "\(filter) h")
                         .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.textDim.swiftUI)
                 }
             }

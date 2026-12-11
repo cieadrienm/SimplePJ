@@ -80,6 +80,7 @@ struct SidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .help(L("Afficher tous les groupes", "Show all groups"))
+                    .accessibilityLabel(L("Afficher tous les groupes", "Show All Groups"))
                 }
             }
             if tags.isEmpty {
@@ -127,7 +128,7 @@ struct SidebarView: View {
     private var networksSection: some View {
         VStack(alignment: .leading, spacing: 5) {
             SectionHeader(L("Réseaux de ce Mac", "This Mac's Networks"))
-            let interfaces = NetworkInterface.scannableInterfaces()
+            let interfaces = model.fleet.cachedInterfaces
             if interfaces.isEmpty {
                 Text(L("Aucune interface active", "No active interface"))
                     .font(.system(size: 11))
@@ -146,10 +147,12 @@ struct SidebarView: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(iface.cidr)
                                 .font(.system(size: 11.5, weight: active ? .semibold : .regular, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(active ? Theme.text.swiftUI : Theme.textDim.swiftUI)
                                 .lineLimit(1)
                             Text("\(iface.name) · \(iface.ipv4)")
                                 .font(.system(size: 10, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.textFaint.swiftUI)
                                 .lineLimit(1)
                         }
@@ -161,6 +164,7 @@ struct SidebarView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(iface.name) \(iface.cidr)")
             }
         }
     }
@@ -220,9 +224,11 @@ struct SidebarView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: "OSC UDP :\(oscPort)")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.text.swiftUI)
                         Text(verbatim: "HTTP /v1 :\(model.fleet.httpPort)")
                             .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
                             .foregroundStyle(Theme.textDim.swiftUI)
                     }
                     Spacer()
@@ -310,6 +316,7 @@ struct SidebarView: View {
                 Spacer()
                 Text("\(count)")
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .monospacedDigit()
                     .foregroundStyle(active ? tint : Theme.textFaint.swiftUI)
             }
             .padding(.horizontal, 8)
@@ -318,5 +325,6 @@ struct SidebarView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(count)")
     }
 }

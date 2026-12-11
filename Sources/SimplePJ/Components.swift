@@ -106,6 +106,7 @@ struct CommitField: View {
 struct IconButton: View {
     let symbol: String
     var helpText: String = ""
+    var accessibilityLabel: String? = nil
     var active: Bool = false
     var tint: Color = Theme.accent.swiftUI
     var disabled: Bool = false
@@ -128,6 +129,7 @@ struct IconButton: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .help(helpText)
+        .accessibilityLabel(accessibilityLabel ?? (helpText.isEmpty ? symbol : helpText))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
     }
@@ -216,6 +218,7 @@ struct ActionChip: View {
             }
             .buttonStyle(.plain)
             .help(help)
+            .accessibilityLabel(help.isEmpty ? text : help)
             .onHover { inside in
                 hovering = inside
             }
@@ -267,7 +270,7 @@ struct ProjectorOpticBadge: View {
                         .strokeBorder(tint.opacity(isProjecting ? 0.55 : 0.25), lineWidth: 1)
                 )
 
-            Canvas { ctx, canvasSize in
+            Canvas(rendersAsynchronously: true) { ctx, canvasSize in
                 let cx = canvasSize.width * 0.36
                 let cy = canvasSize.height * 0.50
 
@@ -322,7 +325,7 @@ struct ProjectorHeroGraphic: View {
     var size: CGFloat = 120
 
     var body: some View {
-        Canvas { ctx, s in
+        Canvas(rendersAsynchronously: true) { ctx, s in
             let w = s.width
             let h = s.height
             let cy = h * 0.52

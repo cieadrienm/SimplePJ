@@ -119,15 +119,27 @@ final class FleetController {
     var isDemoRigActive: Bool = false
     private(set) var oscServer: OSCUDPServer?
     private(set) var httpPort: UInt16 = kSimplePJDefaultHTTPPort
-    private var httpListenFD: Int32 = -1
-    private var pollTimer: Timer?
+    private let httpListenFDBox = LockBox<Int32>(-1)
+    private let oscServerBox = LockBox<OSCUDPServer?>(nil)
+    private let pollTimerBox = LockBox<Timer?>(nil)
     private var cancelScanFlag = LockBox(false)
     private let defaultsPrefix = "net.cieadrienm.simplepj."
     private let persistEnabled: Bool
 
+    // Cached system state so SwiftUI body never calls getifaddrs() or plist disk I/O per render
+    var cachedInterfaces: [NetworkInterface] = []
+    var cachedProjectorManagerCount: Int = 0
+
+    // Concurrency & 24h longevity guards
+    private var inFlightPollIDs: Set<UUID> = []
+    private var projectorEpoch: [UUID: UInt64] = [:]
+    private var lastSavedFleetData: Data? = nil
+
     init(startServices: Bool = true, persistEnabled: Bool = true) {
         self.persistEnabled = persistEnabled
-        if let iface = NetworkInterface.scannableInterfaces().first {
+        let interfaces = NetworkInterface.scannableInterfaces()
+        self.cachedInterfaces = interfaces
+        if let iface = interfaces.first {
             self.rangeInput = iface.cidr
         } else {
             self.rangeInput = "192.168.1.0/24"
@@ -135,6 +147,7 @@ final class FleetController {
 
         if persistEnabled {
             loadPersistedState()
+            refreshProjectorManagerCountAsync()
         }
 
         if startServices {
@@ -143,6 +156,33 @@ final class FleetController {
             reschedulePollTimer()
             if !projectors.isEmpty {
                 refreshAll()
+            }
+        }
+    }
+
+    deinit {
+        pollTimerBox.get()?.invalidate()
+        pollTimerBox.set(nil)
+        oscServerBox.get()?.stop()
+        oscServerBox.set(nil)
+        let fd = httpListenFDBox.get()
+        if fd >= 0 {
+            httpListenFDBox.set(-1)
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
+        }
+        demoRig.stopAll()
+    }
+
+    func refreshInterfaces() {
+        cachedInterfaces = NetworkInterface.scannableInterfaces()
+    }
+
+    private func refreshProjectorManagerCountAsync() {
+        Task.detached(priority: .utility) {
+            let count = ProjectorManagerImporter.readPreferencesEntries().count
+            await MainActor.run { [weak self] in
+                self?.cachedProjectorManagerCount = count
             }
         }
     }
@@ -294,7 +334,7 @@ final class FleetController {
         switch pj.connectionState {
         case .online:
             if pj.isProjectingLight { return 0 }
-            if pj.isShutterClosed { return 1 }
+            if pj.isOnlineShutterClosed { return 1 }
             return 2
         case .polling: return 3
         case .authRequired: return 4
@@ -335,14 +375,19 @@ final class FleetController {
     func setPower(on: Bool, on targets: [Projector]? = nil) {
         let list = targets ?? activeTargets
         guard !list.isEmpty else { return }
+        let targetIDs = Set(list.map(\.id))
         let cmd: PJLinkCommand = on ? .powerOn : .powerOff
         let verb = on ? L("Allumage", "Power On") : L("Mise en veille", "Standby")
         statusMessage = "\(verb) → \(Format.count(list.count, L("projecteur", "projector")))…"
         executeOnTargets(list, commands: [cmd, .powerQuery])
-        // Schedule a follow-up poll 1.2s later to catch warm-up -> on or cooling -> standby transitions
+        // Schedule a follow-up poll 1.1s later using fresh projector structs (ignoring any deleted since).
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1100))
-            self?.refresh(list, includeIdentity: false)
+            guard let self else { return }
+            let fresh = self.projectors.filter { targetIDs.contains($0.id) }
+            if !fresh.isEmpty {
+                self.refresh(fresh, includeIdentity: false)
+            }
         }
     }
 
@@ -429,11 +474,13 @@ final class FleetController {
     func executeOnTargets(_ targets: [Projector], commands: [PJLinkCommand]) {
         guard !targets.isEmpty else { return }
         for target in targets {
+            let nextEpoch = (projectorEpoch[target.id] ?? 0) &+ 1
+            projectorEpoch[target.id] = nextEpoch
             Task.detached(priority: .userInitiated) {
                 let res = try? PJLinkClient.executeBatch(commands, on: target, timeout: 1.5)
                 let polled = res ?? PJLinkClient.poll(target, includeIdentity: false, includeClass2: false, timeout: 1.2)
                 await MainActor.run { [weak self] in
-                    self?.integrateSessionResult(polled)
+                    self?.integrateSessionResult(polled, expectedEpoch: nextEpoch)
                 }
             }
         }
@@ -446,13 +493,21 @@ final class FleetController {
     func refresh(_ targets: [Projector], includeIdentity: Bool = true) {
         guard !targets.isEmpty else { return }
         for target in targets {
+            // Prevent overlapping background polls piling up on slow/offline projectors over a 24h show.
+            if !includeIdentity && inFlightPollIDs.contains(target.id) {
+                continue
+            }
+            inFlightPollIDs.insert(target.id)
+            let capturedEpoch = projectorEpoch[target.id] ?? 0
             if let idx = projectors.firstIndex(where: { $0.id == target.id }), projectors[idx].connectionState == .unknown {
                 projectors[idx].connectionState = .polling
             }
             Task.detached(priority: .utility) {
                 let session = PJLinkClient.poll(target, includeIdentity: includeIdentity, includeClass2: true, timeout: 1.4)
                 await MainActor.run { [weak self] in
-                    self?.integrateSessionResult(session)
+                    guard let self else { return }
+                    self.inFlightPollIDs.remove(target.id)
+                    self.integrateSessionResult(session, expectedEpoch: capturedEpoch)
                 }
             }
         }
@@ -481,35 +536,45 @@ final class FleetController {
         }
     }
 
-    private func integrateSessionResult(_ result: PJLinkSessionResult) {
-        let updated = result.updatedProjector
-        if let idx = projectors.firstIndex(where: { $0.id == updated.id }) {
-            // Preserve user-editable fields if edited while network request was in flight
-            var merged = updated
-            merged.label = projectors[idx].label
-            merged.notes = projectors[idx].notes
-            merged.testPattern = projectors[idx].testPattern ?? merged.testPattern
-            if !projectors[idx].password.isEmpty && merged.password.isEmpty {
-                merged.password = projectors[idx].password
-            }
-            projectors[idx] = merged
-        } else if let idx = projectors.firstIndex(where: { $0.ip == updated.ip && $0.port == updated.port }) {
-            var merged = updated
-            merged.id = projectors[idx].id
-            merged.label = projectors[idx].label ?? merged.label
-            merged.notes = projectors[idx].notes ?? merged.notes
-            merged.testPattern = projectors[idx].testPattern ?? merged.testPattern
-            projectors[idx] = merged
-        } else {
-            projectors.append(updated)
-        }
+    func currentEpoch(for projectorID: UUID) -> UInt64 {
+        projectorEpoch[projectorID] ?? 0
+    }
 
+    func integrateSessionResult(_ result: PJLinkSessionResult, expectedEpoch: UInt64? = nil) {
+        let updated = result.updatedProjector
         if !result.exchanges.isEmpty {
             exchanges.append(contentsOf: result.exchanges)
             if exchanges.count > 400 {
                 exchanges.removeFirst(exchanges.count - 400)
             }
         }
+
+        // Never resurrect a projector that was removed while a poll/command was in flight.
+        guard let idx = projectors.firstIndex(where: { $0.id == updated.id })
+            ?? projectors.firstIndex(where: { $0.ip == updated.ip && $0.port == updated.port }) else {
+            return
+        }
+
+        // Reject stale background poll results superseded by a newer explicit command.
+        let targetID = projectors[idx].id
+        if let expectedEpoch, expectedEpoch < (projectorEpoch[targetID] ?? 0) {
+            return
+        }
+
+        // Preserve user-editable fields if edited while network request was in flight
+        var merged = updated
+        merged.id = targetID
+        merged.label = projectors[idx].label ?? merged.label
+        merged.notes = projectors[idx].notes ?? merged.notes
+        merged.testPattern = projectors[idx].testPattern ?? merged.testPattern
+        if !projectors[idx].password.isEmpty && merged.password.isEmpty {
+            merged.password = projectors[idx].password
+        }
+        // Preserve known named inputs if a poll failed/offline/authRequired
+        if merged.connectionState != .online && !projectors[idx].availableInputs.isEmpty {
+            merged.availableInputs = projectors[idx].availableInputs
+        }
+        projectors[idx] = merged
         saveFleet()
     }
 
@@ -609,7 +674,9 @@ final class FleetController {
             existing.shutter = discovered.shutter
             existing.freeze = discovered.freeze
             existing.currentInput = discovered.currentInput
-            existing.availableInputs = discovered.availableInputs
+            if discovered.connectionState == .online && !discovered.availableInputs.isEmpty {
+                existing.availableInputs = discovered.availableInputs
+            }
             existing.inputResolution = discovered.inputResolution
             existing.lamps = discovered.lamps
             existing.filterHours = discovered.filterHours
@@ -660,6 +727,8 @@ final class FleetController {
     func removeProjectors(ids: Set<UUID>) {
         projectors.removeAll { ids.contains($0.id) }
         selection.subtract(ids)
+        inFlightPollIDs.subtract(ids)
+        for id in ids { projectorEpoch.removeValue(forKey: id) }
         if !projectors.contains(where: \.isSimulated) && isDemoRigActive {
             demoRig.stopAll()
             isDemoRigActive = false
@@ -701,15 +770,17 @@ final class FleetController {
         saveFleet()
     }
 
-    /// Number of projectors found in SIGMASIX ProjectorManager preferences (`ch.sigmasix.ProjectorManager`).
+    /// Cached count of projectors found in SIGMASIX ProjectorManager preferences (`ch.sigmasix.ProjectorManager`).
+    /// Never performs synchronous disk/plist I/O during SwiftUI body evaluation.
     var projectorManagerEntryCount: Int {
-        ProjectorManagerImporter.readPreferencesEntries().count
+        cachedProjectorManagerCount
     }
 
     /// Imports projectors from `ch.sigmasix.ProjectorManager` preferences and polls them.
     @discardableResult
     func importFromProjectorManager() -> Int {
         let entries = ProjectorManagerImporter.readPreferencesEntries()
+        cachedProjectorManagerCount = entries.count
         return importEntries(entries, sourceLabel: "ProjectorManager")
     }
 
@@ -776,7 +847,11 @@ final class FleetController {
     func saveFleet() {
         guard persistEnabled else { return }
         let persisted = projectors.filter { !$0.isSimulated }
-        if let data = try? JSONEncoder().encode(persisted) {
+        // Avoid writing unchanged fleet state to UserDefaults on every 2s/5s poll over a 24h show.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        if let data = try? encoder.encode(persisted), data != lastSavedFleetData {
+            lastSavedFleetData = data
             UserDefaults.standard.set(data, forKey: defaultsPrefix + "projectors")
         }
     }
@@ -811,7 +886,7 @@ final class FleetController {
     // MARK: - Polling Timer
 
     var isPollTimerActive: Bool {
-        pollTimer != nil
+        pollTimerBox.get() != nil
     }
 
     func syncPollTimer() {
@@ -819,23 +894,25 @@ final class FleetController {
     }
 
     private func reschedulePollTimer() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+        pollTimerBox.get()?.invalidate()
+        pollTimerBox.set(nil)
         // G42: keep zero timers running when idle (no projectors or manual polling)
         guard pollInterval != .off, !projectors.isEmpty else { return }
         let seconds = TimeInterval(pollInterval.rawValue)
-        pollTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, !self.isScanning, !self.projectors.isEmpty else { return }
                 self.refresh(self.projectors, includeIdentity: false)
             }
         }
+        pollTimerBox.set(timer)
     }
 
     // MARK: - OSC Control Server (`:9130`)
 
     func startOSCServer(port: UInt16? = nil) {
         oscServer?.stop()
+        oscServerBox.set(nil)
         let savedPort = persistEnabled ? (UserDefaults.standard.object(forKey: defaultsPrefix + "oscInPort") as? Int).flatMap(UInt16.init) : nil
         let envPort = ProcessInfo.processInfo.environment["SIMPLEPJ_OSC_IN_PORT"].flatMap(UInt16.init)
         let targetPort = port ?? envPort ?? savedPort ?? kSimplePJDefaultOSCInPort
@@ -849,6 +926,7 @@ final class FleetController {
         }
         _ = server.start()
         self.oscServer = server
+        self.oscServerBox.set(server)
     }
 
     func handleOSCMessage(_ msg: OSCCodec.Message) {
@@ -1004,7 +1082,21 @@ final class FleetController {
                 }
                 if let lensAct = OptomaLensAction.parse(token) {
                     let stepArgIdx = (subAction != nil) ? 0 : 1
-                    let steps = msg.arguments.count > stepArgIdx ? (Int(msg.arguments[stepArgIdx].stringValue) ?? 1) : 1
+                    let steps: Int
+                    if msg.arguments.count > stepArgIdx {
+                        switch msg.arguments[stepArgIdx] {
+                        case .int(let i):
+                            steps = max(1, min(10, Int(i)))
+                        case .float(let f) where f.isFinite:
+                            steps = max(1, min(10, Int(f.rounded())))
+                        case .string(let s):
+                            steps = max(1, min(10, Int(s) ?? (Double(s).map { Int($0.rounded()) } ?? 1)))
+                        default:
+                            steps = 1
+                        }
+                    } else {
+                        steps = 1
+                    }
                     recordOSCExchange(tx: formattedOSC, rx: "LENS \(lensAct.rawValue) ×\(steps) → \(targets.count) VP")
                     triggerLens(lensAct, steps: steps, on: targets)
                 }
@@ -1090,7 +1182,7 @@ final class FleetController {
                 Darwin.getsockname(fd, $0, &len)
             }
         }
-        self.httpListenFD = fd
+        self.httpListenFDBox.set(fd)
         self.httpPort = UInt16(bigEndian: bound.sin_port)
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -1116,10 +1208,11 @@ final class FleetController {
     }
 
     func stopHTTPServer() {
-        if httpListenFD >= 0 {
-            Darwin.shutdown(httpListenFD, SHUT_RDWR)
-            Darwin.close(httpListenFD)
-            httpListenFD = -1
+        let fd = httpListenFDBox.get()
+        if fd >= 0 {
+            httpListenFDBox.set(-1)
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
         }
     }
 
@@ -1428,12 +1521,23 @@ final class FleetController {
             }
 
         case ("POST", "/v1/projectors"):
-            guard let ip = args["ip"] as? String, !ip.isEmpty else {
+            guard let rawIP = args["ip"] as? String else {
                 statusBox.set(400)
                 writeJSON(["error": "missing 'ip'"])
                 return
             }
-            let port = UInt16((args["port"] as? Int) ?? Int(kPJLinkDefaultPort))
+            let ip = rawIP.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard IPv4Range.uint32(from: ip) != nil else {
+                statusBox.set(400)
+                writeJSON(["error": "invalid IPv4 address '\(ip)'"])
+                return
+            }
+            let rawPort = (args["port"] as? Int) ?? Int(kPJLinkDefaultPort)
+            guard let port = UInt16(exactly: rawPort), port > 0 else {
+                statusBox.set(400)
+                writeJSON(["error": "invalid port '\(rawPort)' (expected 1...65535)"])
+                return
+            }
             let pj = addProjector(
                 ip: ip,
                 port: port,
@@ -1476,9 +1580,10 @@ final class FleetController {
     }
 
     func stopAllServices() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+        pollTimerBox.get()?.invalidate()
+        pollTimerBox.set(nil)
         oscServer?.stop()
+        oscServerBox.set(nil)
         stopHTTPServer()
         demoRig.stopAll()
     }

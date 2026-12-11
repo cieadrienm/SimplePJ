@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import SimplePJCore
@@ -392,5 +393,141 @@ struct SimplePJCoreTests {
         #expect(script.contains("STAGED=\"${DEST}.new\""))
         #expect(script.contains("BACKUP=\"${DEST}.bak\""))
         #expect(script.contains("mv \"$BACKUP\" \"$DEST\""))
+    }
+
+    @Test("executeBatch preserves authoritative query reply over earlier optimistic command")
+    func executeBatchPreservesAuthoritativeQueryReply() throws {
+        // Custom loopback server: replies %1AVMT=OK to AVMT 31, then %1AVMT=11 (video-only mute) to AVMT ?
+        let listenFD = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        #expect(listenFD >= 0)
+        defer { Darwin.close(listenFD) }
+        var yes: Int32 = 1
+        setsockopt(listenFD, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(listenFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #expect(bindRes == 0)
+        #expect(Darwin.listen(listenFD, 4) == 0)
+        var bound = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &bound) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(listenFD, $0, &len)
+            }
+        }
+        let port = UInt16(bigEndian: bound.sin_port)
+
+        let served = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            defer { served.signal() }
+            var caddr = sockaddr_in()
+            var clen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let cfd = withUnsafeMutablePointer(to: &caddr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.accept(listenFD, $0, &clen)
+                }
+            }
+            guard cfd >= 0 else { return }
+            defer { Darwin.close(cfd) }
+            let greet = Array("PJLINK 0\r".utf8)
+            _ = greet.withUnsafeBytes { Darwin.send(cfd, $0.baseAddress!, greet.count, 0) }
+            var buf = [UInt8](repeating: 0, count: 256)
+            for _ in 0..<2 {
+                let n = Darwin.recv(cfd, &buf, buf.count, 0)
+                guard n > 0 else { break }
+                let req = String(decoding: buf[0..<n], as: UTF8.self)
+                let reply = req.contains("?") ? "%1AVMT=11\r" : "%1AVMT=OK\r"
+                let rbytes = Array(reply.utf8)
+                _ = rbytes.withUnsafeBytes { Darwin.send(cfd, $0.baseAddress!, rbytes.count, 0) }
+            }
+        }
+
+        let pj = Projector(ip: "127.0.0.1", port: port, power: .on, shutter: .open)
+        let res = try PJLinkClient.executeBatch([.shutterClose, .shutterQuery], on: pj)
+        _ = served.wait(timeout: .now() + 2)
+        #expect(res.updatedProjector.shutter == .videoMuted)
+    }
+
+    @Test("Epson ESC/VP.net rejects missing/bad handshake and ERR command replies")
+    func epsonESCVPNetRejectsInvalidHandshakeAndErrReply() throws {
+        func startSingleShotServer(handler: @escaping @Sendable (Int32) -> Void) throws -> (Int32, UInt16) {
+            let fd = Darwin.socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+            var yes: Int32 = 1
+            setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = 0
+            inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+            _ = withUnsafePointer(to: &addr) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            _ = Darwin.listen(fd, 4)
+            var bound = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &bound) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    Darwin.getsockname(fd, $0, &len)
+                }
+            }
+            let port = UInt16(bigEndian: bound.sin_port)
+            DispatchQueue.global().async {
+                var caddr = sockaddr_in()
+                var clen = socklen_t(MemoryLayout<sockaddr_in>.size)
+                let cfd = withUnsafeMutablePointer(to: &caddr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        Darwin.accept(fd, $0, &clen)
+                    }
+                }
+                if cfd >= 0 {
+                    handler(cfd)
+                    Darwin.close(cfd)
+                }
+            }
+            return (fd, port)
+        }
+
+        // Case A: server sends truncated/garbage handshake (not 16-byte ESC/VP.net OK)
+        let (fd1, port1) = try startSingleShotServer { cfd in
+            var buf = [UInt8](repeating: 0, count: 64)
+            _ = Darwin.recv(cfd, &buf, buf.count, 0)
+            let garbage = Array("HTTP/1.1 400\r\n".utf8)
+            _ = garbage.withUnsafeBytes { Darwin.send(cfd, $0.baseAddress!, garbage.count, 0) }
+        }
+        defer { Darwin.close(fd1) }
+        #expect(OptomaClient.sendEpsonESCVPNet(ip: "127.0.0.1", port: port1, commands: ["LENS INC"], timeout: 0.5) == nil)
+
+        // Case B: valid ESC/VP.net handshake (byte 14 == 0x20), but command replies ERR
+        let (fd2, port2) = try startSingleShotServer { cfd in
+            var buf = [UInt8](repeating: 0, count: 64)
+            _ = Darwin.recv(cfd, &buf, buf.count, 0)
+            let okHS: [UInt8] = Array("ESC/VP.net".utf8) + [0x10, 0x03, 0x00, 0x00, 0x20, 0x00]
+            _ = okHS.withUnsafeBytes { Darwin.send(cfd, $0.baseAddress!, okHS.count, 0) }
+            _ = Darwin.recv(cfd, &buf, buf.count, 0)
+            let errReply = Array("ERR\r:".utf8)
+            _ = errReply.withUnsafeBytes { Darwin.send(cfd, $0.baseAddress!, errReply.count, 0) }
+        }
+        defer { Darwin.close(fd2) }
+        #expect(OptomaClient.sendEpsonESCVPNet(ip: "127.0.0.1", port: port2, commands: ["BOGUS"], timeout: 0.5) == nil)
+    }
+
+    @Test("PJLinkGreeting parses case-insensitively while preserving challenge case and CSV escapes CR")
+    func greetingCaseAndCSVEscape() {
+        #expect(PJLinkGreeting.parse("pjlink 1 AbCdEf01 \r\n") == .challenge("AbCdEf01"))
+        #expect(PJLinkGreeting.parse("pjlink 0\r\n") == .noAuth)
+        #expect(PJLinkGreeting.parse("pjlink erra\r\n") == .authError)
+
+        let pj = Projector(ip: "2.0.0.10", label: "Face", notes: "Line1\rLine2")
+        let csv = FleetExporter.render([pj], format: .csv)
+        #expect(csv.contains("\"Line1\rLine2\""))
     }
 }

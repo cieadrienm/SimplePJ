@@ -58,7 +58,7 @@ enum Snapshot {
         return rep.representation(using: .png, properties: [:])
     }
 
-    static func runCLISnapshot(outputPath: String, view: String = "cards") -> Never {
+    static func runCLISnapshot(outputPath: String, view: String = "cards", size: CGSize = CGSize(width: 1380, height: 820)) -> Never {
         NSApp.appearance = NSAppearance(named: .darkAqua)
         let model = AppModel(startServices: false, persistEnabled: false)
         let png: Data?
@@ -66,15 +66,15 @@ enum Snapshot {
         switch view {
         case "welcome":
             model.fleet.rangeInput = SyntheticFleet.range
-            png = renderOffscreenPNG(model: model)
+            png = renderOffscreenPNG(model: model, size: size)
         case "table", "list":
             SyntheticFleet.load(into: model)
             model.viewMode = .table
-            png = renderOffscreenPNG(model: model)
+            png = renderOffscreenPNG(model: model, size: size)
         case "console", "log":
             SyntheticFleet.load(into: model)
             model.showConsoleDrawer = true
-            png = renderOffscreenPNG(model: model)
+            png = renderOffscreenPNG(model: model, size: size)
         case "about":
             SyntheticFleet.load(into: model)
             png = renderOffscreenPNG(AboutSheet(model: model, openHelp: {}, close: {}), size: CGSize(width: 650, height: 470))
@@ -91,11 +91,11 @@ enum Snapshot {
         case "multiselect":
             SyntheticFleet.load(into: model)
             model.fleet.selection = Set(model.fleet.projectors.prefix(2).map(\.id))
-            png = renderOffscreenPNG(model: model)
+            png = renderOffscreenPNG(model: model, size: size)
         default:
             SyntheticFleet.load(into: model)
             model.viewMode = .cards
-            png = renderOffscreenPNG(model: model)
+            png = renderOffscreenPNG(model: model, size: size)
         }
 
         guard let png else {

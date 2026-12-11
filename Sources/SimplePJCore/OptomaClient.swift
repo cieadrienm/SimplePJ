@@ -424,6 +424,7 @@ public enum OptomaClient {
         return sendOptoma(
             rs232Commands: cmds,
             cgiPayload: action.cgiFormPayload,
+            steps: clampedSteps,
             label: "OPTOMA \(primary)\(stepSuffix)",
             projector: projector,
             timeout: timeout
@@ -695,13 +696,12 @@ public enum OptomaClient {
 
         guard sendAll(fd: fd, bytes: handshake) else { return nil }
 
-        var hsReply = [UInt8](repeating: 0, count: 32)
-        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        if Darwin.poll(&pfd, 1, 250) > 0 {
-            let n = Darwin.recv(fd, &hsReply, hsReply.count, 0)
-            if n >= 16, hsReply[14] != 0x20 {
-                return nil
-            }
+        // Require a valid 16-byte ESC/VP.net handshake acknowledgement ("ESC/VP.net" header + status 0x20 OK).
+        guard let hsReply = readExactOrAvailableBytes(fd: fd, count: 16, timeoutMs: 300),
+              hsReply.count >= 16,
+              hsReply.starts(with: Array("ESC/VP.net".utf8)),
+              hsReply[14] == 0x20 else {
+            return nil
         }
 
         var lastReply = ":"
@@ -711,6 +711,10 @@ public enum OptomaClient {
             guard sendAll(fd: fd, bytes: bytes) else { return nil }
             if let rx = readAvailable(fd: fd, timeoutMs: 180), !rx.isEmpty {
                 let clean = rx.trimmingCharacters(in: .whitespacesAndNewlines)
+                let upper = clean.uppercased()
+                if upper == "ERR" || upper.hasPrefix("ERR\r") || upper.hasPrefix("ERR\n") || upper.hasPrefix("ERR:") || upper.contains("\rERR") || upper.contains("\nERR") {
+                    return nil
+                }
                 if !clean.isEmpty {
                     lastReply = clean
                 }
@@ -764,6 +768,7 @@ public enum OptomaClient {
     private static func sendOptoma(
         rs232Commands: [String],
         cgiPayload: String,
+        steps: Int = 1,
         label: String,
         projector: Projector,
         timeout: TimeInterval
@@ -804,7 +809,7 @@ public enum OptomaClient {
             )
         }
 
-        if let httpStatus = sendHTTPCGI(ip: projector.ip, port: kOptomaHTTPPort, password: projector.password, formBody: cgiPayload, timeout: timeout) {
+        if let httpStatus = sendHTTPCGI(ip: projector.ip, port: kOptomaHTTPPort, password: projector.password, formBody: cgiPayload, steps: steps, timeout: timeout) {
             let ms = elapsedMs(since: start)
             let ok = (200..<400).contains(httpStatus)
             return Result(
@@ -870,11 +875,10 @@ public enum OptomaClient {
         port: UInt16,
         password: String,
         formBody: String,
+        steps: Int = 1,
         timeout: TimeInterval
     ) -> Int? {
-        guard let fd = connectTCP(ip: ip, port: port, timeout: timeout) else { return nil }
-        defer { Darwin.close(fd) }
-
+        var lastStatus: Int? = nil
         var authHeader = ""
         if !password.isEmpty {
             let token = Data("admin:\(password)".utf8).base64EncodedString()
@@ -890,19 +894,22 @@ public enum OptomaClient {
             "Content-Length: \(bodyBytes.count)\r\n" +
             "Connection: close\r\n\r\n" +
             formBody
-
         let reqBytes = Array(req.utf8)
-        guard sendAll(fd: fd, bytes: reqBytes) else { return nil }
 
-        guard let response = readAvailable(fd: fd, timeoutMs: Int32(timeout * 1000)),
-              let firstLine = response.split(whereSeparator: \.isNewline).first else {
-            return nil
+        for _ in 0..<max(1, min(10, steps)) {
+            guard let fd = connectTCP(ip: ip, port: port, timeout: timeout) else { return lastStatus }
+            defer { Darwin.close(fd) }
+            guard sendAll(fd: fd, bytes: reqBytes) else { return lastStatus }
+
+            if let response = readAvailable(fd: fd, timeoutMs: Int32(timeout * 1000)),
+               let firstLine = response.split(whereSeparator: \.isNewline).first {
+                let parts = firstLine.split(separator: " ")
+                if parts.count >= 2, let code = Int(parts[1]) {
+                    lastStatus = code
+                }
+            }
         }
-        let parts = firstLine.split(separator: " ")
-        if parts.count >= 2, let code = Int(parts[1]) {
-            return code
-        }
-        return nil
+        return lastStatus
     }
 
     private static func connectTCP(ip: String, port: UInt16, timeout: TimeInterval) -> Int32? {
@@ -933,12 +940,17 @@ public enum OptomaClient {
         }
 
         if res != 0 {
-            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let waitMs = Int32(max(100, min(3000, Int(timeout * 1000))))
-            let ready = Darwin.poll(&pfd, 1, waitMs)
-            if ready <= 0 {
-                Darwin.close(fd)
-                return nil
+            let deadline = Date().addingTimeInterval(max(0.1, min(3.0, timeout)))
+            while true {
+                let remainingMs = Int32(max(1, Int(deadline.timeIntervalSinceNow * 1000)))
+                var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                let ready = Darwin.poll(&pfd, 1, remainingMs)
+                if ready < 0 && errno == EINTR { continue }
+                if ready <= 0 {
+                    Darwin.close(fd)
+                    return nil
+                }
+                break
             }
             var soError: Int32 = 0
             var len = socklen_t(MemoryLayout<Int32>.size)
@@ -974,14 +986,41 @@ public enum OptomaClient {
         }
     }
 
+    private static func readExactOrAvailableBytes(fd: Int32, count: Int, timeoutMs: Int32) -> [UInt8]? {
+        var collected: [UInt8] = []
+        collected.reserveCapacity(count)
+        let deadline = Date().addingTimeInterval(Double(max(10, timeoutMs)) / 1000.0)
+        while collected.count < count {
+            let remainingMs = Int32(deadline.timeIntervalSinceNow * 1000.0)
+            if remainingMs <= 0 { break }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, remainingMs)
+            if ready < 0 && errno == EINTR { continue }
+            if ready <= 0 { break }
+            var buf = [UInt8](repeating: 0, count: count - collected.count)
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { break }
+            collected.append(contentsOf: buf[0..<n])
+        }
+        return collected.isEmpty ? nil : collected
+    }
+
     private static func readAvailable(fd: Int32, timeoutMs: Int32) -> String? {
-        var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        let ready = Darwin.poll(&pfd, 1, timeoutMs)
-        guard ready > 0 else { return nil }
-        var buf = [UInt8](repeating: 0, count: 512)
-        let n = Darwin.recv(fd, &buf, buf.count, 0)
-        guard n > 0 else { return nil }
-        return String(decoding: buf[0..<n], as: UTF8.self)
+        let deadline = Date().addingTimeInterval(Double(max(10, timeoutMs)) / 1000.0)
+        while true {
+            let remainingMs = Int32(deadline.timeIntervalSinceNow * 1000.0)
+            if remainingMs <= 0 { return nil }
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, remainingMs)
+            if ready < 0 && errno == EINTR { continue }
+            guard ready > 0 else { return nil }
+            var buf = [UInt8](repeating: 0, count: 512)
+            let n = Darwin.recv(fd, &buf, buf.count, 0)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return nil }
+            return String(decoding: buf[0..<n], as: UTF8.self)
+        }
     }
 
     private static func elapsedMs(since start: DispatchTime) -> Double {

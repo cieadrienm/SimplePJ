@@ -293,6 +293,7 @@ struct OSCGuideSheet: View {
                             }
                             .buttonStyle(.plain)
                             .help(L("Tester cette commande OSC maintenant", "Test this OSC command now"))
+                            .accessibilityLabel(L("Tester la commande OSC \(addr)", "Test OSC command \(addr)"))
 
                             Button {
                                 AppModel.copyToPasteboard(addr)
@@ -321,6 +322,8 @@ struct OSCGuideSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .help(L("Copier l'adresse OSC \(addr)", "Copy OSC address \(addr)"))
+                            .accessibilityLabel(L("Copier \(addr)", "Copy \(addr)"))
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -355,7 +358,8 @@ struct OSCGuideSheet: View {
                     model.flash(L("Configuration MCP copiée", "MCP configuration copied"))
                 }
                 Spacer()
-                Button(L("Fermer", "Close"), action: close).keyboardShortcut(.defaultAction)
+                Button(L("Fermer", "Close"), action: close)
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)
@@ -433,12 +437,15 @@ struct AboutSheet: View {
                         } label: {
                             Text(copiedVersion ? L("copié", "copied") : AppVersion.current.shortLabel)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .monospacedDigit()
                                 .foregroundStyle(Theme.background.swiftUI)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Theme.accent.swiftUI))
                         }
                         .buttonStyle(.plain)
+                        .help(L("Copier la version dans le presse-papiers", "Copy version to clipboard"))
+                        .accessibilityLabel(L("Copier la version \(AppVersion.current.shortLabel)", "Copy version \(AppVersion.current.shortLabel)"))
                         if !AppVersion.current.buildDateLabel.isEmpty {
                             Text(AppVersion.current.buildDateLabel)
                                 .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -549,7 +556,8 @@ struct AboutSheet: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(Theme.textDim.swiftUI)
-                Button("OK", action: close).keyboardShortcut(.defaultAction)
+                Button("OK", action: close)
+                    .keyboardShortcut(.cancelAction)
             }
         }
         .padding(22)
@@ -561,7 +569,7 @@ struct AboutSheet: View {
     private func pill(icon: String, text: String, tint: NSColor) -> some View {
         HStack(spacing: 4) {
             Image(systemName: icon).font(.system(size: 9, weight: .semibold))
-            Text(text).font(.system(size: 10, weight: .medium))
+            Text(text).font(.system(size: 10, weight: .medium)).monospacedDigit()
         }
         .foregroundStyle(tint.swiftUI)
         .padding(.horizontal, 7)
@@ -613,7 +621,8 @@ struct ShortcutsSheet: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.text.swiftUI)
                 Spacer()
-                Button(L("Fermer", "Close"), action: close).keyboardShortcut(.defaultAction)
+                Button(L("Fermer", "Close"), action: close)
+                    .keyboardShortcut(.cancelAction)
             }
             Rectangle().fill(Theme.separator.swiftUI).frame(height: 1)
             HStack(alignment: .top, spacing: 16) {
@@ -735,7 +744,7 @@ struct HelpManualSheet: View {
                 Spacer()
 
                 Button("OK", action: close)
-                    .keyboardShortcut(.defaultAction)
+                    .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
@@ -1129,6 +1138,7 @@ struct UpdateSheet: View {
                         .foregroundStyle(Theme.text.swiftUI)
                     Text(L("Version installée : v\(updater.currentVersion) (build \(updater.currentBuild))", "Installed version: v\(updater.currentVersion) (build \(updater.currentBuild))"))
                         .font(.system(size: 11.5, design: .monospaced))
+                        .monospacedDigit()
                         .foregroundStyle(Theme.textDim.swiftUI)
                 }
                 Spacer()
@@ -1181,9 +1191,16 @@ struct UpdateSheet: View {
 
             case .downloading(let progress):
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(L("Téléchargement de la mise à jour…", "Downloading update…"))
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Theme.text.swiftUI)
+                    HStack {
+                        Text(L("Téléchargement de la mise à jour…", "Downloading update…"))
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.text.swiftUI)
+                        Spacer()
+                        Text("\(Int((progress * 100).rounded())) %")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(Theme.accent.swiftUI)
+                    }
                     ProgressView(value: progress)
                         .tint(Theme.accent.swiftUI)
                 }
@@ -1223,13 +1240,14 @@ struct UpdateSheet: View {
                 Spacer()
                 if case .updateAvailable(let rel) = updater.state {
                     Button(L("Plus tard", "Later"), action: close)
+                        .keyboardShortcut(.cancelAction)
                     TextButton(title: L("Mettre à jour et relancer", "Update & Relaunch"), symbol: "arrow.down.circle.fill", prominent: true) {
                         updater.downloadAndInstall(rel)
                     }
                     .keyboardShortcut(.defaultAction)
                 } else {
                     Button(L("Fermer", "Close"), action: close)
-                        .keyboardShortcut(.defaultAction)
+                        .keyboardShortcut(.cancelAction)
                 }
             }
         }

@@ -4,7 +4,6 @@ import SwiftUI
 struct TopBar: View {
     @Bindable var model: AppModel
     @FocusState private var searchFocused: Bool
-    @State private var pulse = false
 
     var body: some View {
         HStack(spacing: 9) {
@@ -79,16 +78,23 @@ struct TopBar: View {
     }
 
     private var networkMenu: some View {
-        Menu {
-            ForEach(NetworkInterface.scannableInterfaces(), id: \.self) { iface in
+        let interfaces = model.fleet.cachedInterfaces
+        return Menu {
+            ForEach(interfaces, id: \.self) { iface in
                 Button {
                     model.useInterface(iface)
                 } label: {
                     Label("\(iface.name) · \(iface.cidr)  (\(iface.ipv4))", systemImage: iface.isVPN ? "lock.shield" : "network")
                 }
             }
-            if NetworkInterface.scannableInterfaces().isEmpty {
+            if interfaces.isEmpty {
                 Text(L("Aucune interface réseau active", "No active network interface"))
+            }
+            Divider()
+            Button {
+                model.fleet.refreshInterfaces()
+            } label: {
+                Label(L("Actualiser les interfaces", "Refresh Interfaces"), systemImage: "arrow.clockwise")
             }
             if !model.fleet.savedRanges.isEmpty {
                 Divider()
@@ -121,6 +127,7 @@ struct TopBar: View {
         .fixedSize()
         .disabled(model.fleet.isScanning)
         .help(L("Choisir une interface réseau ou une plage favorite", "Choose a network interface or favorite range"))
+        .accessibilityLabel(L("Interface réseau", "Network Interface"))
     }
 
     private var rangeField: some View {
@@ -133,7 +140,7 @@ struct TopBar: View {
                 if model.fleet.canStartScan { model.fleet.startDiscovery() }
             }
         )
-        .frame(width: 196)
+        .frame(minWidth: 120, idealWidth: 168, maxWidth: 196)
         .disabled(model.fleet.isScanning)
         .help(L("Sous-réseau CIDR, plage IP ou liste d'adresses (:4352). Entrée lance la découverte PJLink.", "CIDR subnet, IP range, or address list (:4352). Press Return to start PJLink discovery."))
     }
@@ -171,7 +178,9 @@ struct TopBar: View {
                             .font(.system(size: 10, weight: .semibold))
                         Text(mode.label)
                             .font(.system(size: 10.5, weight: active ? .semibold : .medium))
+                            .lineLimit(1)
                     }
+                    .fixedSize()
                     .foregroundStyle(active ? Theme.background.swiftUI : Theme.textDim.swiftUI)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -179,7 +188,8 @@ struct TopBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(L("Affichage \(mode.label)", "\(mode.label) view"))
+                .help(mode == .cards ? L("Affichage Plateau (⌘1)", "Stage view (⌘1)") : L("Affichage Liste (⌘2)", "List view (⌘2)"))
+                .accessibilityLabel(mode == .cards ? L("Vue Plateau", "Stage View") : L("Vue Liste", "List View"))
             }
         }
         .padding(2)
@@ -219,6 +229,7 @@ struct TopBar: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .help(L("Outils : simulateur plateau, fichiers .simplepj, export, Wake-on-LAN, OSC et cadence de surveillance", "Tools: stage simulator, .simplepj files, export, Wake-on-LAN, OSC, and polling cadence"))
+        .accessibilityLabel(L("Menu Outils", "Tools Menu"))
     }
 
     private var searchField: some View {
@@ -240,11 +251,13 @@ struct TopBar: View {
                         .foregroundStyle(Theme.textDim.swiftUI)
                 }
                 .buttonStyle(.plain)
+                .help(L("Effacer le filtre (Échap)", "Clear filter (Esc)"))
+                .accessibilityLabel(L("Effacer le filtre", "Clear Filter"))
             }
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .frame(width: 196)
+        .frame(minWidth: 120, idealWidth: 168, maxWidth: 196)
         .background(
             RoundedRectangle(cornerRadius: 5)
                 .fill(Color.white.opacity(0.05))
